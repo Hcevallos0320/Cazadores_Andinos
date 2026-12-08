@@ -1,0 +1,77 @@
+--!strict
+-- Main.server.luau — Punto de entrada blindado (StaticWorld + LanternPlacer + CombatService + EnemyService)
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+local GameLoop = require(script.Parent:WaitForChild("GameLoop"))
+local LanternPlacer = require(script.Parent:WaitForChild("LanternPlacer"))
+local CombatService = require(script.Parent:WaitForChild("CombatService"))
+local EnemyService = require(script.Parent:WaitForChild("EnemyService"))
+local BasilicaPortalService = require(script.Parent:WaitForChild("Services"):WaitForChild("BasilicaPortalService"))
+local LightingSetup = require(script.Parent:WaitForChild("Services"):WaitForChild("LightingSetup"))
+local VendorService = require(script.Parent:WaitForChild("Services"):WaitForChild("VendorService"))
+
+print("=== [Cazadores Andinos] Iniciando Escena Base Blindada ===")
+
+-- 1. Inicializar RemoteEvents e iluminación nocturna andina legible
+Remotes.InitServer()
+
+local function safeRun(label: string, fn: () -> ())
+	local ok, err = pcall(fn)
+	if not ok then
+		warn(string.format("[Main] Error en %s: %s", label, tostring(err)))
+	end
+end
+
+safeRun("LightingSetup.Apply", LightingSetup.Apply)
+
+-- 2. Proteger Workspace.StaticWorld (Basílica) y limpiar montaña trasera
+safeRun("GameLoop.ProtectStaticWorld", GameLoop.ProtectStaticWorld)
+safeRun("GameLoop.RemoveRearMountainBackdrop", GameLoop.RemoveRearMountainBackdrop)
+
+-- 3. Eliminar farolas viejas de bloques y colocar ColonialLantern de Blender sobre el suelo
+safeRun("LanternPlacer.PlacePlazaLanterns", LanternPlacer.PlacePlazaLanterns)
+
+-- 4. Inicializar mercaderes en Workspace.Vendors (ProximityPrompt + tiendas + pociones)
+safeRun("VendorService.Init", VendorService.Init)
+
+-- 5. Inicializar combate con HunterSword
+CombatService.SetOnEnemyDamaged(function(player: Player, enemyModel: Model)
+	EnemyService.RegisterDamageSource(player, enemyModel)
+end)
+safeRun("CombatService.Init", CombatService.Init)
+
+-- 6. Spawnear 4 Penitentes en Zona 2 (Plaza) + 8 Penitentes en Interior de la Basílica + Portal
+safeRun("EnemyService.SpawnPlazaDemons", EnemyService.SpawnPlazaDemons)
+safeRun("EnemyService.SpawnInteriorDemons", EnemyService.SpawnInteriorDemons)
+safeRun("BasilicaPortalService.Init", BasilicaPortalService.Init)
+
+-- 6. Ciclo de jugadores
+local function onPlayerAdded(player: Player)
+	GameLoop.InitPlayer(player)
+
+	player.CharacterAdded:Connect(function()
+		task.wait(0.15)
+		CombatService.GiveHunterSword(player)
+	end)
+
+	if player.Character then
+		task.defer(function()
+			CombatService.GiveHunterSword(player)
+		end)
+	end
+end
+
+Players.PlayerAdded:Connect(onPlayerAdded)
+for _, p in ipairs(Players:GetPlayers()) do
+	task.spawn(onPlayerAdded, p)
+end
+
+Players.PlayerRemoving:Connect(function(player: Player)
+	CombatService.CleanupPlayer(player)
+	GameLoop.CleanupPlayer(player)
+end)
+
+print("=== [Cazadores Andinos] Escena Base operativa: Basílica + Faroles + 3 Penitentes ===")

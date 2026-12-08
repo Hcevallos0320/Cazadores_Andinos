@@ -1,0 +1,13 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Meta name="ExplicitAutoJoints">true</Meta>
+	<Item class="DepthOfFieldEffect" referent="RBX_DOF_Andino">
+		<Properties>
+			<string name="Name">DepthOfField</string>
+			<bool name="Enabled">true</bool>
+			<float name="FarIntensity">0.18</float>
+			<float name="FocusDistance">65</float>
+			<float name="InFocusRadius">85</float>
+			<float name="NearIntensity">0</float>
+		</Properties>
+	</Item>
+</roblox>

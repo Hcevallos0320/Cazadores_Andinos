@@ -1,0 +1,13 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Meta name="ExplicitAutoJoints">true</Meta>
+	<Item class="ColorCorrectionEffect" referent="RBX_ColorCorrection_Andina">
+		<Properties>
+			<string name="Name">ColorCorrection</string>
+			<bool name="Enabled">false</bool>
+			<float name="Brightness">0</float>
+			<float name="Contrast">0</float>
+			<float name="Saturation">0</float>
+			<Color3 name="TintColor"><R>0.949</R><G>0.9255</G><B>0.9725</B></Color3>
+		</Properties>
+	</Item>
+</roblox>

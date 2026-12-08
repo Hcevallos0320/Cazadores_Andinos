@@ -1,0 +1,14 @@
+_legacy_archive/
+*.lock
+*.rbxlx.lock
+*.rbxl.lock
+tools/rojo.zip
+.vscode/
+*.tmp
+
+# Archivos temporales de Roblox Studio y Blender
+*.blend1
+*.blend2
+__pycache__/
+.DS_Store
+Thumbs.db

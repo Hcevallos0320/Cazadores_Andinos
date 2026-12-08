@@ -1,0 +1,113 @@
+{
+  "name": "Cazadores_Andinos",
+  "tree": {
+    "$className": "DataModel",
+    "Workspace": {
+      "$className": "Workspace",
+      "$ignoreUnknownInstances": true,
+      "$properties": {
+        "StreamingEnabled": false,
+        "FallenPartsDestroyHeight": -250
+      },
+      "StaticWorld": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true
+      },
+      "World": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true
+      },
+      "Vendors": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true
+      },
+      "StarterPlaza": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true
+      },
+      "BackgroundScenery": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true
+      },
+      "BasilicaInteriorZone": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true
+      },
+      "BasilicaInteriorChamber": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true
+      }
+    },
+    "Lighting": {
+      "$className": "Lighting",
+      "$ignoreUnknownInstances": true,
+      "$path": "assets/lighting",
+      "$properties": {
+        "Technology": "Future",
+        "Brightness": 2.6,
+        "ClockTime": 21.5,
+        "GeographicLatitude": -0.18,
+        "GlobalShadows": true,
+        "ShadowSoftness": 0.25,
+        "Ambient": [0.333, 0.373, 0.471],
+        "OutdoorAmbient": [0.412, 0.471, 0.588],
+        "ColorShift_Top": [0.510, 0.608, 0.824],
+        "ColorShift_Bottom": [0.22, 0.25, 0.34],
+        "ExposureCompensation": 0.35,
+        "EnvironmentDiffuseScale": 0.85,
+        "EnvironmentSpecularScale": 0.7
+      }
+    },
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "$ignoreUnknownInstances": true,
+      "Assets": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "Props": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true
+        },
+        "Weapons": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true
+        },
+        "Enemies": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true
+        },
+        "Buildings": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true
+        }
+      },
+      "Shared": {
+        "$path": "src/shared"
+      }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "$ignoreUnknownInstances": true,
+      "Server": {
+        "$path": "src/server"
+      }
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "$ignoreUnknownInstances": true,
+      "$properties": {
+        "CharacterWalkSpeed": 18,
+        "CharacterJumpPower": 50,
+        "CharacterUseJumpPower": true,
+        "CameraMaxZoomDistance": 60
+      },
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "$ignoreUnknownInstances": true,
+        "Client": {
+          "$path": "src/client"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Meta name="ExplicitAutoJoints">true</Meta>
+	<Item class="Sky" referent="RBX_Sky_Andino">
+		<Properties>
+			<string name="Name">Sky</string>
+			<int name="StarCount">3000</int>
+			<bool name="CelestialBodiesShown">true</bool>
+			<float name="SunAngularSize">14</float>
+		</Properties>
+	</Item>
+</roblox>
