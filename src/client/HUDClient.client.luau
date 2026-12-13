@@ -98,7 +98,7 @@ statsRow.TextXAlignment = Enum.TextXAlignment.Left
 statsRow.Font = Enum.Font.GothamBold
 statsRow.TextSize = 15
 statsRow.TextColor3 = Color3.fromRGB(255, 212, 95)
-statsRow.Text = "Monedas: 0   |   Penitentes: 0"
+statsRow.Text = "Monedas: 0   |   Aya Humas: 0"
 statsRow.Parent = panel
 
 -- Contador de Combo (esquina derecha superior)
@@ -185,10 +185,10 @@ hudRemote.OnClientEvent:Connect(function(payload: { Coins: number, Kills: number
 	if type(payload) ~= "table" then
 		return
 	end
-	statsRow.Text = string.format("Monedas: %d   |   Penitentes: %d", payload.Coins or 0, payload.Kills or 0)
+	statsRow.Text = string.format("Monedas: %d   |   Aya Humas: %d", payload.Coins or 0, payload.Kills or 0)
 
 	if payload.LastGain and payload.LastGain > 0 then
-		gainToast.Text = string.format("+%d Monedas (Penitente derrotado)", payload.LastGain)
+		gainToast.Text = string.format("+%d Monedas (Aya Huma derrotado)", payload.LastGain)
 		gainToast.TextTransparency = 0
 		gainToast.TextStrokeTransparency = 0.25
 		task.delay(1.4, function()

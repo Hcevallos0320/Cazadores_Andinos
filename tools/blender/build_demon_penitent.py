@@ -924,40 +924,88 @@ def render_demon_and_sword_previews(
 
 
 # =============================================================================
-# ENSAMBLAJE PRINCIPAL Y EXPORTACIÓN DUAL (.GLB)
+# TEXTURAS PNG REALISTAS EMPACADAS (TELA RUGOSA, METAL RASPADO, HUESO/SANGRE)
 # =============================================================================
+def _pack_custom_tex(name: str, pixels: list[float], size: int, roughness: float, metallic: float = 0.0, coat: float = 0.0) -> bpy.types.Material:
+    if name in bpy.data.materials:
+        return bpy.data.materials[name]
+    img = bpy.data.images.new(name=f"Tex_{name}", width=size, height=size, alpha=False)
+    img.colorspace_settings.name = "sRGB"
+    img.file_format = "PNG"
+    img.pixels.foreach_set(pixels)
+    img.pack()
+    mat = bpy.data.materials.new(name=name)
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out_n = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    tex_n = nt.nodes.new("ShaderNodeTexImage")
+    tex_n.image = img
+    nt.links.new(tex_n.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(bsdf.outputs["BSDF"], out_n.inputs["Surface"])
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = metallic
+    if coat > 0.0 and "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = coat
+    return mat
 
-def build_demon_penitent() -> None:
-    ru.clear_scene()
 
-    mats = {
-        "void": ru.create_pbr_material("VacioOscuroRostro", "#070709", metallic=0.0, roughness=0.98, grain=0.01),
-        "skin_pale": ru.create_pbr_material("PielCenizaDemacrada", "#7E7B7A", metallic=0.0, roughness=0.78, grain=0.055),
-        "cloth_veil": ru.create_pbr_material("TelaVeloCarbon", "#232327", metallic=0.0, roughness=0.92, grain=0.04),
-        "cloth_skirt": ru.create_pbr_material("TunicaCarbonRasgada", "#1C1C20", metallic=0.0, roughness=0.94, grain=0.045),
-        "leather_dark": ru.create_pbr_material("CueroOscuroDesgastado", "#3A2820", metallic=0.05, roughness=0.76, grain=0.05),
-        "iron_dark": ru.create_pbr_material("HierroForjadoOscuro", "#36383E", metallic=0.85, roughness=0.38, coat_weight=0.14, grain=0.045),
-        "steel_edge": ru.create_pbr_material("FiloHierroDesgastado", "#7A7E87", metallic=0.90, roughness=0.28, grain=0.03),
-        "emissive_red": ru.create_pbr_material(
-            "CarmesiAbisalEmisivo",
-            "#E62020",
-            metallic=0.0,
-            roughness=0.15,
-            emission_color="#E62020",
-            emission_strength=8.0,
-            grain=0.02,
-        ),
-        "emissive_ember": ru.create_pbr_material(
-            "BrasaEspadonEmisiva",
-            "#E63A18",
-            metallic=0.0,
-            roughness=0.15,
-            emission_color="#E62020",
-            emission_strength=7.5,
-            grain=0.02,
-        ),
-    }
+def create_gritty_cloth_mat(name: str, base_hex: str, dirt_hex: str, blood_stains: bool = False) -> bpy.types.Material:
+    import hashlib, random
+    size = 256
+    br, bg, bb = ru.hex_to_srgb(base_hex)
+    dr, dg, db = ru.hex_to_srgb(dirt_hex)
+    bl_r, bl_g, bl_b = ru.hex_to_srgb("#4A1012")
+    rng = random.Random(int(hashlib.md5(name.encode()).hexdigest()[:8], 16))
+    pixels = [0.0] * (size * size * 4)
+    idx = 0
+    for y in range(size):
+        edge_dirt = max(0.0, (56 - y) / 56.0) * 0.55
+        for x in range(size):
+            weave = ((x % 4 == 0) or (y % 4 == 0)) and -0.025 or 0.015
+            fold = math.sin(x * 0.09 + math.sin(y * 0.03)) * 0.035
+            n = rng.uniform(-0.028, 0.028) + weave + fold
+            r = br * (1 - edge_dirt) + dr * edge_dirt + n
+            g = bg * (1 - edge_dirt) + dg * edge_dirt + n
+            b = bb * (1 - edge_dirt) + db * edge_dirt + n
+            if blood_stains:
+                sp = math.sin(x * 0.07) * math.cos(y * 0.055)
+                if sp > 0.62:
+                    t = min(0.65, (sp - 0.62) * 1.8)
+                    r = r * (1 - t) + bl_r * t
+                    g = g * (1 - t) + bl_g * t
+                    b = b * (1 - t) + bl_b * t
+            pixels[idx], pixels[idx + 1], pixels[idx + 2], pixels[idx + 3] = (
+                min(1.0, max(0.0, r)), min(1.0, max(0.0, g)), min(1.0, max(0.0, b)), 1.0
+            )
+            idx += 4
+    return _pack_custom_tex(name, pixels, size, roughness=0.92, metallic=0.0)
 
+
+def create_scratched_metal_mat(name: str, base_hex: str, rust_hex: str, metallic: float = 0.86, roughness: float = 0.36) -> bpy.types.Material:
+    import hashlib, random
+    size = 256
+    br, bg, bb = ru.hex_to_srgb(base_hex)
+    rr, rg, rb = ru.hex_to_srgb(rust_hex)
+    rng = random.Random(int(hashlib.md5(name.encode()).hexdigest()[:8], 16))
+    pixels = [0.0] * (size * size * 4)
+    idx = 0
+    for y in range(size):
+        for x in range(size):
+            scratch = 0.09 if ((x * 5 + y * 2) % 43 == 0 and rng.random() < 0.45) else 0.0
+            patina = max(0.0, math.sin(x * 0.08) * math.cos(y * 0.09) - 0.25) * 0.65
+            n = rng.uniform(-0.025, 0.025) + scratch
+            r = br * (1 - patina) + rr * patina + n
+            g = bg * (1 - patina) + rg * patina + n
+            b = bb * (1 - patina) + rb * patina + n
+            pixels[idx], pixels[idx + 1], pixels[idx + 2], pixels[idx + 3] = (
+                min(1.0, max(0.0, r)), min(1.0, max(0.0, g)), min(1.0, max(0.0, b)), 1.0
+            )
+            idx += 4
+    return _pack_custom_tex(name, pixels, size, roughness=roughness, metallic=metallic, coat=0.12)
+
+
+def _assemble_penitent_variant(mats: dict[str, bpy.types.Material]) -> list[bpy.types.Object]:
     demon_objs: list[bpy.types.Object] = []
     demon_objs.extend(build_head_veil_halo(mats))
     demon_objs.extend(build_torso_and_medallion(mats))
@@ -965,69 +1013,152 @@ def build_demon_penitent() -> None:
     demon_objs.append(build_belt_and_skirt(mats))
     demon_objs.extend(build_legs_and_feet(mats))
 
-    # Aplicar transformaciones, recalcular normales y asegurar base exacta Z = 0.0
     bpy.ops.object.select_all(action="DESELECT")
     for o in demon_objs:
         o.select_set(True)
     bpy.context.view_layer.objects.active = demon_objs[0]
     bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
 
-    min_v, max_v = ru.compute_world_bounds(demon_objs)
+    min_v, _ = ru.compute_world_bounds(demon_objs)
     if abs(min_v.z) > 1e-4:
         for o in demon_objs:
             o.location.z -= min_v.z
         bpy.context.view_layer.update()
-        min_v, max_v = ru.compute_world_bounds(demon_objs)
 
     bpy.context.scene.cursor.location = (0.0, 0.0, 0.0)
     bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
-
-    per_mesh_tris = {}
-    total_demon_tris = 0
-    all_under_9000 = True
     for o in demon_objs:
         ru.recalculate_normals_outside(o)
-        tc = ru.count_triangles([o])
-        per_mesh_tris[o.name] = tc
-        total_demon_tris += tc
-        if tc >= 9000:
-            all_under_9000 = False
+    return demon_objs
 
-    # Construir espadón independiente (origen en empuñadura 0,0,0)
-    sword_obj = build_demon_greatsword(mats)
-    sword_qa = ru.validate_roblox_mesh([sword_obj], max_tris=9000)
 
-    # Exportar ambos .glb por separado
-    demon_glb = ru.export_glb(demon_objs, "01_Demon_Penitent.glb")
+def render_overhaul_lineup(plaza_objs: list[bpy.types.Object], cata_objs: list[bpy.types.Object]) -> Path:
+    scene = bpy.context.scene
+    avail = [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items]
+    scene.render.engine = "BLENDER_EEVEE" if "BLENDER_EEVEE" in avail else avail[0]
+    scene.render.resolution_x = 1440
+    scene.render.resolution_y = 900
+    scene.render.image_settings.file_format = "PNG"
+    vt = [i.identifier for i in scene.view_settings.bl_rna.properties["view_transform"].enum_items]
+    scene.view_settings.view_transform = "AgX" if "AgX" in vt else "Filmic"
+    scene.view_settings.exposure = 0.25
+
+    for o in plaza_objs:
+        o.location.x -= 1.05
+    for o in cata_objs:
+        o.location.x += 1.05
+
+    temp: list[bpy.types.Object] = []
+    def add_area(name: str, loc: Vector, target: Vector, energy: float, col: tuple[float, float, float], sz: float) -> None:
+        ld = bpy.data.lights.new(name, type="AREA")
+        ld.energy, ld.color, ld.size = energy, col, sz
+        lo = bpy.data.objects.new(name, ld)
+        lo.location = loc
+        ru.link_object(lo)
+        lo.rotation_euler = (target - loc).to_track_quat("-Z", "Y").to_euler()
+        temp.append(lo)
+
+    center = Vector((0.0, 0.0, 1.55))
+    add_area("OverKey", Vector((2.6, -4.4, 3.4)), center, 780.0, (1.0, 0.94, 0.86), 2.4)
+    add_area("OverFill", Vector((-3.2, -3.2, 2.0)), center, 360.0, (0.72, 0.85, 1.0), 2.8)
+    add_area("OverRim", Vector((0.0, 3.8, 3.2)), center, 620.0, (0.95, 0.80, 0.72), 2.6)
+
+    cam_d = bpy.data.cameras.new("OverCam")
+    cam_d.lens = 42.0
+    cam_o = bpy.data.objects.new("OverCam", cam_d)
+    ru.link_object(cam_o)
+    cam_o.location = Vector((0.0, -5.6, 1.70))
+    cam_o.rotation_euler = (center - cam_o.location).to_track_quat("-Z", "Y").to_euler()
+    scene.camera = cam_o
+    temp.append(cam_o)
+
+    out_path = ru.PREVIEWS_DIR / "qa_penitent_overhaul.png"
+    scene.render.filepath = str(out_path)
+    bpy.ops.render.render(write_still=True)
+
+    for o in temp:
+        bpy.data.objects.remove(o, do_unlink=True)
+    return out_path
+
+
+# =============================================================================
+# ENSAMBLAJE PRINCIPAL Y EXPORTACIÓN DUAL (PLAZA/BASÍLICA + CATACUMBAS + ESPADÓN)
+# =============================================================================
+
+def build_demon_penitent() -> None:
+    ru.clear_scene()
+
+    # 1. Variante Plaza / Basílica: túnica oscura desgastada, bronce viejo, hoja oxidada, ojos carmesí
+    mats_plaza = {
+        "void": ru.create_pbr_material("VacioOscuroRostro", "#070709", metallic=0.0, roughness=0.98, grain=0.01),
+        "skin_pale": ru.create_pbr_material("PielCenizaDemacrada", "#7A7674", metallic=0.0, roughness=0.80, grain=0.055),
+        "cloth_veil": create_gritty_cloth_mat("TelaVeloCarbonGritty", "#252328", "#141210", blood_stains=False),
+        "cloth_skirt": create_gritty_cloth_mat("TunicaCarbonRasgadaGritty", "#1E1C21", "#12100E", blood_stains=False),
+        "leather_dark": create_gritty_cloth_mat("CueroGastadoPenitente", "#3C291E", "#1F150F", blood_stains=False),
+        "iron_dark": create_scratched_metal_mat("BronceHierroViejo", "#4A4035", "#6B5233", metallic=0.84, roughness=0.38),
+        "steel_edge": create_scratched_metal_mat("HojaOxidadaPenitente", "#6E727A", "#5C3A24", metallic=0.88, roughness=0.32),
+        "emissive_red": ru.create_pbr_material("CarmesiAbisalEmisivo", "#E62020", metallic=0.0, roughness=0.15, emission_color="#E62020", emission_strength=6.5, grain=0.02),
+        "emissive_ember": ru.create_pbr_material("BrasaEspadonEmisiva", "#E63A18", metallic=0.0, roughness=0.15, emission_color="#E62020", emission_strength=6.5, grain=0.02),
+    }
+
+    plaza_objs = _assemble_penitent_variant(mats_plaza)
+    sword_obj = build_demon_greatsword(mats_plaza)
+    demon_glb = ru.export_glb(plaza_objs, "01_Demon_Penitent.glb")
     sword_glb = ru.export_glb([sword_obj], "01_Demon_Greatsword.glb")
 
-    # Renderizar 4 vistas de estudio
-    previews = render_demon_and_sword_previews(demon_objs, sword_obj)
+    per_mesh_plaza = {o.name: ru.count_triangles([o]) for o in plaza_objs}
 
-    size_m = max_v - min_v
-    size_studs = size_m * ru.M_TO_STUD
+    # 2. Variante Catacumbas: armadura de hueso/piedra oscura, manchas de humedad/sangre seca y brillo cian abisal!
+    ru.clear_scene()
+    mats_cata = {
+        "void": ru.create_pbr_material("CataVacioRostro", "#06080B", metallic=0.0, roughness=0.98, grain=0.01),
+        "skin_pale": ru.create_pbr_material("CataHuesoPalido", "#8E8677", metallic=0.0, roughness=0.78, grain=0.055),
+        "cloth_veil": create_gritty_cloth_mat("CataVeloHumedo", "#1E2226", "#111314", blood_stains=True),
+        "cloth_skirt": create_gritty_cloth_mat("CataTunicaSangre", "#191D21", "#101214", blood_stains=True),
+        "leather_dark": create_gritty_cloth_mat("CataCueroPodrido", "#2F2320", "#181110", blood_stains=True),
+        "iron_dark": create_scratched_metal_mat("CataArmaduraHuesoPiedra", "#686258", "#2B3036", metallic=0.25, roughness=0.72),
+        "steel_edge": create_scratched_metal_mat("CataAceroCian", "#5E727D", "#2A3942", metallic=0.88, roughness=0.30),
+        "emissive_red": ru.create_pbr_material("CataBrilloCian", "#3BC8E8", metallic=0.0, roughness=0.15, emission_color="#3BC8E8", emission_strength=7.0, grain=0.02),
+        "emissive_ember": ru.create_pbr_material("CataRunaCian", "#3BC8E8", metallic=0.0, roughness=0.15, emission_color="#3BC8E8", emission_strength=6.5, grain=0.02),
+    }
 
-    # Altura de cuerpo sin halo (hasta coronilla de Demon_VeilHood)
-    hood_obj = next(o for o in demon_objs if o.name == "Demon_VeilHood")
-    _, hood_max = ru.compute_world_bounds([hood_obj])
+    cata_objs = _assemble_penitent_variant(mats_cata)
+    cata_glb = ru.export_glb(cata_objs, "02_Demon_Catacombs.glb")
+    per_mesh_cata = {o.name: ru.count_triangles([o]) for o in cata_objs}
+
+    # 3. Render comparativo qa_penitent_overhaul.png (Plaza/Basílica izquierda + Catacumbas derecha)
+    ru.clear_scene()
+    p_show = _assemble_penitent_variant({
+        "void": ru.create_pbr_material("S_Vacio", "#070709", metallic=0.0, roughness=0.98, grain=0.01),
+        "skin_pale": ru.create_pbr_material("S_Piel", "#7A7674", metallic=0.0, roughness=0.80, grain=0.055),
+        "cloth_veil": create_gritty_cloth_mat("S_VeloP", "#252328", "#141210", False),
+        "cloth_skirt": create_gritty_cloth_mat("S_TunicaP", "#1E1C21", "#12100E", False),
+        "leather_dark": create_gritty_cloth_mat("S_CueroP", "#3C291E", "#1F150F", False),
+        "iron_dark": create_scratched_metal_mat("S_BronceP", "#4A4035", "#6B5233", 0.84, 0.38),
+        "steel_edge": create_scratched_metal_mat("S_AceroP", "#6E727A", "#5C3A24", 0.88, 0.32),
+        "emissive_red": ru.create_pbr_material("S_RedP", "#E62020", metallic=0.0, roughness=0.15, emission_color="#E62020", emission_strength=6.5, grain=0.02),
+        "emissive_ember": ru.create_pbr_material("S_EmbP", "#E63A18", metallic=0.0, roughness=0.15, emission_color="#E62020", emission_strength=6.5, grain=0.02),
+    })
+    c_show = _assemble_penitent_variant({
+        "void": ru.create_pbr_material("S_VacioC", "#06080B", metallic=0.0, roughness=0.98, grain=0.01),
+        "skin_pale": ru.create_pbr_material("S_HuesoC", "#8E8677", metallic=0.0, roughness=0.78, grain=0.055),
+        "cloth_veil": create_gritty_cloth_mat("S_VeloC", "#1E2226", "#111314", True),
+        "cloth_skirt": create_gritty_cloth_mat("S_TunicaC", "#191D21", "#101214", True),
+        "leather_dark": create_gritty_cloth_mat("S_CueroC", "#2F2320", "#181110", True),
+        "iron_dark": create_scratched_metal_mat("S_ArmC", "#686258", "#2B3036", 0.25, 0.72),
+        "steel_edge": create_scratched_metal_mat("S_AceroC", "#5E727D", "#2A3942", 0.88, 0.30),
+        "emissive_red": ru.create_pbr_material("S_CianC", "#3BC8E8", metallic=0.0, roughness=0.15, emission_color="#3BC8E8", emission_strength=7.0, grain=0.02),
+        "emissive_ember": ru.create_pbr_material("S_RunaC", "#3BC8E8", metallic=0.0, roughness=0.15, emission_color="#3BC8E8", emission_strength=6.5, grain=0.02),
+    })
+    qa_png = render_overhaul_lineup(p_show, c_show)
 
     report = {
-        "demon_glb": str(demon_glb),
-        "demon_glb_kb": round(demon_glb.stat().st_size / 1024.0, 1),
-        "per_mesh_triangles": per_mesh_tris,
-        "total_demon_triangles": total_demon_tris,
-        "all_submeshes_under_9000": all_under_9000,
-        "crown_height_m": round(hood_max.z, 3),
-        "crown_height_studs": round(hood_max.z * ru.M_TO_STUD, 2),
-        "total_height_with_halo_m": round(size_m.z, 3),
-        "total_height_with_halo_studs": round(size_studs.z, 2),
-        "min_z_m": round(min_v.z, 4),
-        "sword_glb": str(sword_glb),
-        "sword_glb_kb": round(sword_glb.stat().st_size / 1024.0, 1),
-        "sword_qa": sword_qa,
-        "previews": {k: str(v) for k, v in previews.items()},
+        "01_Demon_Penitent.glb": {"path": str(demon_glb), "max_sub_tris": max(per_mesh_plaza.values()), "total_tris": sum(per_mesh_plaza.values()), "all_under_9000": max(per_mesh_plaza.values()) < 9000},
+        "02_Demon_Catacombs.glb": {"path": str(cata_glb), "max_sub_tris": max(per_mesh_cata.values()), "total_tris": sum(per_mesh_cata.values()), "all_under_9000": max(per_mesh_cata.values()) < 9000},
+        "01_Demon_Greatsword.glb": {"path": str(sword_glb)},
+        "qa_render": str(qa_png),
     }
-    print("=== DEMON_PENITENT_REPORT ===")
+    print("=== DEMON_OVERHAUL_REPORT ===")
     print(json.dumps(report, indent=2))
 
 

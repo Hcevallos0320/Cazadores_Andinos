@@ -982,6 +982,43 @@ def render_lineup(groups: list[tuple[list[bpy.types.Object], float]], out_path: 
         bpy.data.objects.remove(o, do_unlink=True)
 
 
+def add_vendor_overhaul_props(glb_name: str, col: bpy.types.Collection) -> bpy.types.Object:
+    """Agrega accesorios coloniales/andinos distintivos por vendedor (frascos, delantal/herramientas, escudo a la espalda)."""
+    b = OrganicBuilder(glb_name.replace(".glb", "") + "_SignatureProps")
+    m_leather = ru.create_pbr_material("Over_WornLeather", "#3D271C", roughness=0.76, grain=0.055)
+    m_iron = ru.create_pbr_material("Over_ForgedIron", "#2C2F36", metallic=0.86, roughness=0.38, grain=0.04)
+    m_bronze = ru.create_pbr_material("Over_AgedBronze", "#9E7E3E", metallic=0.82, roughness=0.34, grain=0.035)
+    m_red = ru.create_pbr_material("Over_PotionCrimson", "#D62828", roughness=0.18, emission_color="#D62828", emission_strength=1.4, grain=0.02)
+    m_cyan = ru.create_pbr_material("Over_PotionCyan", "#3BC8E8", roughness=0.18, emission_color="#3BC8E8", emission_strength=1.4, grain=0.02)
+    m_wood = ru.create_pbr_material("Over_DarkOak", "#4B2E1E", roughness=0.72, grain=0.05)
+
+    if "Potion" in glb_name:
+        # Frascos luminosos colgados del cinturón + bolsa de hierbas andinas
+        for sx, col_m in ((-0.20, m_red), (-0.12, m_cyan), (0.14, m_red), (0.21, m_cyan)):
+            b.add_sphere((sx, -0.16, 0.84), 0.048, col_m, scale_xyz=(0.85, 0.85, 1.25))
+            b.add_box((sx, -0.16, 0.90), (0.03, 0.03, 0.035), m_wood)
+            b.add_box((sx, -0.14, 0.92), (0.02, 0.04, 0.06), m_leather)
+        b.add_box((0.0, 0.16, 0.86), (0.22, 0.10, 0.18), m_leather)
+    elif "Weapon" in glb_name:
+        # Delantal de herrero de cuero gastado + martillo y tenazas al cinturón
+        b.add_box((0.0, -0.16, 0.72), (0.34, 0.04, 0.56), m_leather)
+        b.add_box((0.0, -0.16, 0.98), (0.38, 0.05, 0.06), m_bronze)
+        # Martillo de forja en la cadera derecha
+        b.add_box((0.23, -0.04, 0.78), (0.03, 0.03, 0.34), m_wood, rot_euler=(0.15, 0.1, 0.0))
+        b.add_box((0.23, -0.07, 0.94), (0.08, 0.14, 0.07), m_iron)
+        # Tenazas en la cadera izquierda
+        b.add_box((-0.23, -0.02, 0.78), (0.03, 0.04, 0.32), m_iron)
+    elif "Shield" in glb_name:
+        # Escudo gótico andino colgado a la espalda + tabardo con borde de bronce
+        b.add_box((0.0, 0.21, 1.12), (0.46, 0.06, 0.62), m_iron)
+        b.add_box((0.0, 0.24, 1.12), (0.48, 0.03, 0.06), m_bronze)
+        b.add_box((0.0, 0.24, 1.12), (0.06, 0.03, 0.64), m_bronze)
+        b.add_sphere((0.0, 0.25, 1.12), 0.07, m_bronze, scale_xyz=(1.0, 0.55, 1.0))
+        b.add_box((0.0, -0.16, 0.78), (0.26, 0.03, 0.44), m_bronze)
+
+    return b.finalize(col, smooth=False)
+
+
 def main() -> None:
     ru.ensure_output_dirs()
 
@@ -998,6 +1035,7 @@ def main() -> None:
         col = bpy.data.collections.new(glb_name.replace(".glb", ""))
         bpy.context.scene.collection.children.link(col)
         objs = builder_fn(col)
+        objs.append(add_vendor_overhaul_props(glb_name, col))
 
         # Aplicar rotación y escala
         bpy.ops.object.select_all(action="DESELECT")
@@ -1037,22 +1075,21 @@ def main() -> None:
             "min_z_m": round(min_v.z, 4),
         }
 
-        render_single_npc(objs, ru.PREVIEWS_DIR / png_name)
-
-    # Lineup combinado de los 3 NPCs lado a lado
+    # Lineup combinado de los 3 NPCs lado a lado -> qa_vendors_overhaul.png
     ru.clear_scene()
     groups: list[tuple[list[bpy.types.Object], float]] = []
     for glb_name, _, builder_fn, x_off in specs:
         col = bpy.data.collections.new(f"Lineup_{glb_name}")
         bpy.context.scene.collection.children.link(col)
         objs = builder_fn(col)
+        objs.append(add_vendor_overhaul_props(glb_name, col))
         min_v, _ = ru.compute_world_bounds(objs)
         if abs(min_v.z) > 1e-4:
             for o in objs:
                 o.location.z -= min_v.z
         groups.append((objs, x_off))
 
-    render_lineup(groups, ru.PREVIEWS_DIR / "npcs_lineup_preview.png")
+    render_lineup(groups, ru.PREVIEWS_DIR / "qa_vendors_overhaul.png")
 
     print("=== SHOP_NPCS_QA_JSON_BEGIN ===")
     print(json.dumps(report, indent=2))

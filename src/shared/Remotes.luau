@@ -16,6 +16,16 @@ local REMOTE_NAMES = {
 	"ParrySuccess",
 	"PlayerExecuted",
 	"BasilicaTransition",
+	"BossHUDUpdate",
+	"VolcanoEruption",
+	"ProgressionUpdate",
+	"AllocateStat",
+	"CastSkill",
+	"BuyOrUpgradeSkill",
+	"EnemyVFX",
+	"QuestDialog",
+	"QuestAction",
+	"DamaTapadaKillCinematic",
 }
 
 local Remotes = {}

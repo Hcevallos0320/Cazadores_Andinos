@@ -1,8 +1,10 @@
 --!strict
--- BasilicaPortalService.luau — Portal interactivo Exterior <-> Workspace.BasilicaInteriorChamber
--- Incluye ProximityPrompt en portón exterior (MaxActivationDistance = 14), portón interior de salida,
--- marcador en CatacombsGateTrigger y parpadeo orgánico de velas.
+-- BasilicaPortalService.luau — Todos los portales blindados con SafeTeleport:
+--   1. Plaza <-> Basílica (InteriorEntranceSpawn / InteriorExitTrigger)
+--   2. Basílica <-> Catacumbas (CatacombsGateTrigger / CatacombsExitTrigger -> CatacombsReturnSpawn)
+--   3. Puente L3 <-> Cámara del Mini-Jefe (MiniBoss_LockedGate con llave / MiniBossExitTrigger)
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
@@ -14,6 +16,19 @@ local teleportDebounce: { [Player]: number } = {}
 
 local function getChamber(): Instance?
 	return Workspace:FindFirstChild("BasilicaInteriorChamber") or Workspace:FindFirstChild("BasilicaInteriorZone")
+end
+
+local function ensurePersistentModels(container: Instance?)
+	if not container then
+		return
+	end
+	for _, child in ipairs(container:GetChildren()) do
+		if child:IsA("Model") then
+			pcall(function()
+				child.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+			end)
+		end
+	end
 end
 
 local function getExteriorDoorAnchor(): (BasePart?, CFrame)
@@ -31,7 +46,92 @@ local function getExteriorDoorAnchor(): (BasePart?, CFrame)
 	return nil, CFrame.new(0, 6, -42)
 end
 
-local function teleportWithFade(player: Player, targetCF: CFrame, entering: boolean, titleText: string)
+-- Raycast hacia abajo filtrando personajes, NoCollide_Decor y partes no colisionables
+local function findSolidFloorHit(originPos: Vector3): RaycastResult?
+	local filterList: { Instance } = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Character then
+			table.insert(filterList, plr.Character)
+		end
+	end
+	for _, folderName in ipairs({ "Enemies", "InteriorEnemies", "CatacombsEnemies" }) do
+		local f = Workspace:FindFirstChild(folderName)
+		if f then
+			table.insert(filterList, f)
+		end
+	end
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.IgnoreWater = true
+
+	local castOrigin = originPos + Vector3.new(0, 10, 0)
+	for _ = 1, 8 do
+		params.FilterDescendantsInstances = filterList
+		local hit = Workspace:Raycast(castOrigin, Vector3.new(0, -30, 0), params)
+		if not hit then
+			return nil
+		end
+		local inst = hit.Instance
+		local fullName = inst.Name .. " " .. (inst.Parent and inst.Parent.Name or "")
+		if inst.CanCollide
+			and not string.find(fullName, "NoCollide", 1, true)
+			and not string.find(fullName, "Handrails", 1, true)
+			and not string.find(fullName, "Barrier", 1, true)
+		then
+			return hit
+		end
+		table.insert(filterList, inst)
+	end
+	return nil
+end
+
+-- Función universal segura para TODOS los portales (ancla -> stream -> raycast -> estabiliza -> desancla)
+local function SafeTeleport(player: Player, targetCFrame: CFrame)
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not root or not root.Parent or not hum or hum.Health <= 0 then
+		return
+	end
+
+	-- 1. Anclar y congelar al jugador durante la transición
+	root.Anchored = true
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+
+	-- 2. Forzar carga de Streaming en el destino antes de soltar al jugador
+	pcall(function()
+		player:RequestStreamAroundAsync(targetCFrame.Position, 3)
+	end)
+
+	-- 3. Ajuste exacto al suelo sólido con Raycast (o respaldo +4.5 studs si no hay impacto)
+	local hit = findSolidFloorHit(targetCFrame.Position)
+	local finalCFrame: CFrame
+	if hit then
+		finalCFrame = CFrame.new(hit.Position + Vector3.new(0, 3.8, 0)) * targetCFrame.Rotation
+	else
+		finalCFrame = targetCFrame + Vector3.new(0, 4.5, 0)
+	end
+
+	-- 4. Teletransportar y estabilizar 0.25s todavía anclado para sincronizar física y cliente
+	if char.Parent and root.Parent then
+		char:PivotTo(finalCFrame)
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end
+	task.wait(0.25)
+
+	-- 5. Desanclar y forzar estado Running para evitar caída libre
+	if char.Parent and root.Parent then
+		root.Anchored = false
+		if hum.Parent and hum.Health > 0 then
+			hum:ChangeState(Enum.HumanoidStateType.Running)
+		end
+	end
+end
+
+local function teleportWithFade(player: Player, targetCF: CFrame, entering: boolean, titleText: string, zone: string?)
 	local now = os.clock()
 	if now - (teleportDebounce[player] or 0) < 1.5 then
 		return
@@ -41,19 +141,39 @@ local function teleportWithFade(player: Player, targetCF: CFrame, entering: bool
 	Remotes.Get("BasilicaTransition"):FireClient(player, {
 		Entering = entering,
 		Title = titleText,
+		Zone = zone,
 	})
 
 	task.delay(0.42, function()
-		pcall(function()
-			player:RequestStreamAroundAsync(targetCF.Position, 3)
-		end)
-		local char = player.Character
-		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if root and root.Parent then
-			root.AssemblyLinearVelocity = Vector3.zero
-			char:PivotTo(targetCF)
-		end
+		SafeTeleport(player, targetCF)
 	end)
+end
+
+local function resolveCatacombsReturnCFrame(chamber: Instance, catTrigger: BasePart?): CFrame
+	-- Prioridad 1: Punto dedicado CatacombsReturnSpawn creado por SetupBasilicaInterior
+	local dedicated = chamber:FindFirstChild("CatacombsReturnSpawn")
+	if dedicated and dedicated:IsA("BasePart") then
+		return dedicated.CFrame
+	end
+
+	-- Prioridad 2: Calcular descanso seguro hacia adentro (dirección a InteriorEntranceSpawn) validado por Raycast
+	local entranceSpawn = chamber:FindFirstChild("InteriorEntranceSpawn") :: BasePart?
+	if catTrigger and entranceSpawn then
+		local dir = Vector3.new(0, 0, entranceSpawn.Position.Z - catTrigger.Position.Z)
+		if dir.Magnitude > 0.1 then
+			local unitDir = dir.Unit
+			local candidate = catTrigger.Position + unitDir * 10.0 + Vector3.new(0, 2.0, 0)
+			if findSolidFloorHit(candidate) then
+				return CFrame.lookAt(candidate, candidate + unitDir * 20.0)
+			end
+		end
+	end
+
+	-- Prioridad 3 (respaldo 100% seguro sobre L1_Floor_Main): InteriorEntranceSpawn
+	if entranceSpawn then
+		return entranceSpawn.CFrame
+	end
+	return CFrame.new(3000, 124, 0)
 end
 
 local function startCandleFlicker(chamber: Instance)
@@ -84,6 +204,10 @@ end
 
 function BasilicaPortalService.Init()
 	local chamber = getChamber()
+	local catChamber = Workspace:FindFirstChild("CatacombsChamber")
+	ensurePersistentModels(chamber)
+	ensurePersistentModels(catChamber)
+
 	local extAnchor, extReturnCF = getExteriorDoorAnchor()
 
 	-- 1. Portón Central Exterior -> "Ingresar a la Basílica"
@@ -106,7 +230,7 @@ function BasilicaPortalService.Init()
 			local ch = getChamber()
 			local spawnMarker = ch and ch:FindFirstChild("InteriorEntranceSpawn") :: BasePart?
 			if spawnMarker then
-				teleportWithFade(player, spawnMarker.CFrame, true, "LA BASÍLICA DEL VOTO NACIONAL — NAVE CENTRAL")
+				teleportWithFade(player, spawnMarker.CFrame, true, "LA BASÍLICA DEL VOTO NACIONAL — NAVE CENTRAL", "Basilica")
 			else
 				Remotes.Get("VendorNotify"):FireClient(player, {
 					Text = "Ejecuta SetupBasilicaInterior en Studio para montar el interior.",
@@ -116,7 +240,7 @@ function BasilicaPortalService.Init()
 		end)
 	end
 
-	-- 2. Portón Interior de Salida -> "Salir a la Plaza" + Catacumbas + Parpadeo de Velas
+	-- 2. Portales dentro de la Basílica + Catacumbas + Cámara del Mini-Jefe
 	if chamber then
 		local exitAnchor = (chamber:FindFirstChild("InteriorExitTrigger") or chamber:FindFirstChild("InteriorEntranceSpawn")) :: BasePart?
 		if exitAnchor then
@@ -135,7 +259,7 @@ function BasilicaPortalService.Init()
 			exitPrompt.Parent = exitAnchor
 
 			exitPrompt.Triggered:Connect(function(player: Player)
-				teleportWithFade(player, extReturnCF, false, "PLAZA DE LA BASÍLICA")
+				teleportWithFade(player, extReturnCF, false, "PLAZA DE LA BASÍLICA", "Plaza")
 			end)
 		end
 
@@ -148,23 +272,147 @@ function BasilicaPortalService.Init()
 			local catPrompt = Instance.new("ProximityPrompt")
 			catPrompt.Name = "CatacombsPrompt"
 			catPrompt.ObjectText = "Portón de las Catacumbas"
-			catPrompt.ActionText = "Descender a las Catacumbas — Guarida del Jefe (Próximamente)"
+			catPrompt.ActionText = "Descender a las Catacumbas"
 			catPrompt.KeyboardKeyCode = Enum.KeyCode.E
 			catPrompt.HoldDuration = 0
-			catPrompt.MaxActivationDistance = 12
+			catPrompt.MaxActivationDistance = 14
 			catPrompt.RequiresLineOfSight = false
 			catPrompt.Parent = catTrigger
 
 			catPrompt.Triggered:Connect(function(player: Player)
-				Remotes.Get("VendorNotify"):FireClient(player, {
-					Text = "El sello de las Catacumbas aún palpita... La Guarida del Jefe se abrirá pronto.",
-					Success = true,
-				})
+				local cc = Workspace:FindFirstChild("CatacombsChamber")
+				local catSpawn = cc and cc:FindFirstChild("CatacombsEntranceSpawn") :: BasePart?
+				if catSpawn then
+					teleportWithFade(player, catSpawn.CFrame, true, "LAS CATACUMBAS DE LA BASÍLICA — LABERINTO DE OSARIOS", "Catacombs")
+				else
+					Remotes.Get("VendorNotify"):FireClient(player, {
+						Text = "Ejecuta SetupCatacombs en Studio para montar las Catacumbas.",
+						Success = false,
+					})
+				end
+			end)
+		end
+
+		-- Portal inverso Catacumbas -> Basílica (usando CatacombsReturnSpawn + SafeTeleport)
+		if catChamber then
+			local catExit = catChamber:FindFirstChild("CatacombsExitTrigger") :: BasePart?
+			if catExit then
+				local oldCatExit = catExit:FindFirstChild("CatacombsExitPrompt")
+				if oldCatExit then
+					oldCatExit:Destroy()
+				end
+				local catExitPrompt = Instance.new("ProximityPrompt")
+				catExitPrompt.Name = "CatacombsExitPrompt"
+				catExitPrompt.ObjectText = "Portón de la Cripta"
+				catExitPrompt.ActionText = "Volver a la Basílica"
+				catExitPrompt.KeyboardKeyCode = Enum.KeyCode.E
+				catExitPrompt.HoldDuration = 0
+				catExitPrompt.MaxActivationDistance = 14
+				catExitPrompt.RequiresLineOfSight = false
+				catExitPrompt.Parent = catExit
+
+				catExitPrompt.Triggered:Connect(function(player: Player)
+					local retCF = resolveCatacombsReturnCFrame(chamber, catTrigger)
+					teleportWithFade(player, retCF, true, "LA BASÍLICA DEL VOTO NACIONAL — NAVE CENTRAL", "Basilica")
+				end)
+			end
+			startCandleFlicker(catChamber)
+
+			-- Corriente animada del riachuelo subterráneo (OffsetStudsV continuo en ambas capas)
+			local waterPart = catChamber:FindFirstChild("CatacombsStreamWater")
+			if waterPart then
+				local f1 = waterPart:FindFirstChild("StreamFlowLayer1") :: Texture?
+				local f2 = waterPart:FindFirstChild("StreamFlowLayer2") :: Texture?
+				if f1 or f2 then
+					RunService.Heartbeat:Connect(function(dt: number)
+						if f1 and f1.Parent then
+							f1.OffsetStudsV = (f1.OffsetStudsV + dt * 4.5) % f1.StudsPerTileV
+						end
+						if f2 and f2.Parent then
+							f2.OffsetStudsV = (f2.OffsetStudsV + dt * 2.8) % f2.StudsPerTileV
+						end
+					end)
+				end
+			end
+		end
+
+		-- 3. Puerta con Llave de la Cámara del Mini-Jefe (Torre de la Linterna)
+		local function hasLanternKey(player: Player): boolean
+			if player:GetAttribute("HasLanternKey") == true then
+				return true
+			end
+			local bp = player:FindFirstChildOfClass("Backpack")
+			if bp and bp:FindFirstChild("Llave de la Linterna") then
+				return true
+			end
+			local char = player.Character
+			if char and char:FindFirstChild("Llave de la Linterna") then
+				return true
+			end
+			return false
+		end
+
+		local gateAnchor = chamber:FindFirstChild("MiniBossGatePromptAnchor") :: BasePart?
+		if not gateAnchor then
+			local rawGate = chamber:FindFirstChild("MiniBoss_LockedGate", true)
+			if rawGate and rawGate:IsA("BasePart") then
+				gateAnchor = rawGate
+			elseif rawGate then
+				gateAnchor = rawGate:FindFirstChildWhichIsA("BasePart", true)
+			end
+		end
+		local mbSpawn = (chamber:FindFirstChild("MiniBossSpawn") or chamber:FindFirstChild("MiniBossChamberSpawn")) :: BasePart?
+		if gateAnchor and mbSpawn then
+			local oldMb = gateAnchor:FindFirstChild("MiniBossGatePrompt")
+			if oldMb then
+				oldMb:Destroy()
+			end
+			local gatePrompt = Instance.new("ProximityPrompt")
+			gatePrompt.Name = "MiniBossGatePrompt"
+			gatePrompt.ObjectText = "Cámara de la Linterna"
+			gatePrompt.ActionText = "Abrir con Llave de la Linterna"
+			gatePrompt.KeyboardKeyCode = Enum.KeyCode.E
+			gatePrompt.HoldDuration = 0
+			gatePrompt.MaxActivationDistance = 14
+			gatePrompt.RequiresLineOfSight = false
+			gatePrompt.Parent = gateAnchor
+
+			gatePrompt.Triggered:Connect(function(player: Player)
+				if not hasLanternKey(player) then
+					Remotes.Get("VendorNotify"):FireClient(player, {
+						Text = "Cerrado — Necesitas la Llave de la Linterna",
+						Success = false,
+					})
+					return
+				end
+				teleportWithFade(player, mbSpawn.CFrame, true, "TORRE DE LA LINTERNA — CÁMARA DEL MINI-JEFE", "Basilica")
+			end)
+		end
+
+		local mbExitTrigger = chamber:FindFirstChild("MiniBossExitTrigger") :: BasePart?
+		local mbReturn = chamber:FindFirstChild("MiniBossBridgeReturn") :: BasePart?
+		if mbExitTrigger and mbReturn then
+			local oldMbExit = mbExitTrigger:FindFirstChild("MiniBossExitPrompt")
+			if oldMbExit then
+				oldMbExit:Destroy()
+			end
+			local mbExitPrompt = Instance.new("ProximityPrompt")
+			mbExitPrompt.Name = "MiniBossExitPrompt"
+			mbExitPrompt.ObjectText = "Torre de la Linterna"
+			mbExitPrompt.ActionText = "Salir al Puente de las Bóvedas"
+			mbExitPrompt.KeyboardKeyCode = Enum.KeyCode.E
+			mbExitPrompt.HoldDuration = 0
+			mbExitPrompt.MaxActivationDistance = 14
+			mbExitPrompt.RequiresLineOfSight = false
+			mbExitPrompt.Parent = mbExitTrigger
+
+			mbExitPrompt.Triggered:Connect(function(player: Player)
+				teleportWithFade(player, mbReturn.CFrame, true, "PUENTE DE LAS BÓVEDAS — PISO 3", "Basilica")
 			end)
 		end
 
 		startCandleFlicker(chamber)
-		print("[BasilicaPortalService] Portal Exterior <-> BasilicaInteriorChamber activo (MaxActivationDistance = 14).")
+		print("[BasilicaPortalService] Todos los portales activos con SafeTeleport (Plaza <-> Basílica <-> Catacumbas + Linterna).")
 	end
 end
 

@@ -341,6 +341,20 @@ function GameLoop.InitPlayer(player: Player)
 	})
 end
 
+function GameLoop.AddCoins(player: Player, coins: number)
+	local stats = playerStats[player]
+	if not stats then
+		stats = { Coins = 0, Kills = 0 }
+		playerStats[player] = stats
+	end
+	stats.Coins += coins
+	Remotes.Get("HUDUpdate"):FireClient(player, {
+		Coins = stats.Coins,
+		Kills = stats.Kills,
+		LastGain = coins,
+	})
+end
+
 function GameLoop.AddKillReward(player: Player, coins: number)
 	local stats = playerStats[player]
 	if not stats then

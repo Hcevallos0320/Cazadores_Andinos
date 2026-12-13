@@ -10,6 +10,8 @@ local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+local ProceduralAnimator = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ProceduralAnimator"))
+local ProgressionService = require(script.Parent:WaitForChild("Services"):WaitForChild("ProgressionService"))
 
 type PlayerCombatState = {
 	IsBlocking: boolean,
@@ -27,7 +29,7 @@ local states: { [Player]: PlayerCombatState } = {}
 local onEnemyDamagedCallback: ((Player, Model, number, boolean) -> ())? = nil
 
 local PARRY_WINDOW = 0.28
-local DODGE_IFRAMES = 0.35
+local DODGE_IFRAMES = 0.28
 local DODGE_COOLDOWN = 1.05
 local COMBO_DECAY_SEC = 8.0
 local CELESTIAL_THRESHOLD = 20
@@ -200,9 +202,10 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		return false
 	end
 
-	-- 2. Bloqueo Perfecto / Parry (ventana de 0.28s) -> 0% daño + Aturde 1s + Riposte automático (1.4x) + 2 Combo
+	-- 2. Bloqueo Perfecto / Parry (ventana de 0.28s) -> 0% daño + Aturde 1.4s con postura abierta + Riposte (1.4x) + 2 Combo
 	if st.IsBlocking and (now - st.BlockStartTime) <= PARRY_WINDOW then
-		demonModel:SetAttribute("StunUntil", now + 1.0)
+		demonModel:SetAttribute("StunUntil", now + 1.4)
+		ProceduralAnimator.TriggerParryStun(demonModel, 1.4)
 		local demonHum = demonModel:FindFirstChildOfClass("Humanoid")
 		local demonRoot = demonModel:FindFirstChild("HumanoidRootPart") :: BasePart?
 
@@ -241,9 +244,13 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		return false
 	end
 
+	-- Aplicar reducción de daño por estadística Defense (hasta 55%)
+	local defReduction = ProgressionService.GetDefenseReduction(player)
+	local effectiveDamage = math.max(1, math.floor(rawDamage * (1 - defReduction) + 0.5))
+
 	-- 3. Bloqueo normal -> Reduce 70% del daño (recibe solo 30%) sin romper la racha de combo
 	if st.IsBlocking then
-		local reduced = math.max(1, math.floor(rawDamage * 0.30 + 0.5))
+		local reduced = math.max(1, math.floor(effectiveDamage * 0.30 + 0.5))
 		hum:TakeDamage(reduced)
 		createImpactBurst(root.Position + root.CFrame.LookVector * 2.0, Color3.fromRGB(180, 220, 255), Color3.fromRGB(255, 255, 255), 10)
 		Remotes.Get("CombatFeedback"):FireClient(player, {
@@ -255,9 +262,9 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		return hum.Health <= 0
 	end
 
-	-- 4. Golpe sin bloquear -> Daño completo y reinicia combo / Modo Celestial
+	-- 4. Golpe sin bloquear -> Daño mitigado por Defense y reinicia combo / Modo Celestial
 	CombatService.ResetCombo(player)
-	hum:TakeDamage(rawDamage)
+	hum:TakeDamage(effectiveDamage)
 	return hum.Health <= 0
 end
 
@@ -408,6 +415,9 @@ function CombatService.PerformAttack(player: Player, rawComboStep: unknown)
 	if now - (lastAttackTime[player] or 0) < (Config.Sword.Cooldown * 0.72) then
 		return
 	end
+	if not ProgressionService.ConsumeStamina(player, 8) then
+		return
+	end
 	lastAttackTime[player] = now
 
 	local isFinisher = (comboStep == 3)
@@ -442,7 +452,7 @@ function CombatService.PerformAttack(player: Player, rawComboStep: unknown)
 
 	for _, part in ipairs(hits) do
 		local enemyModel = part:FindFirstAncestorOfClass("Model")
-		if enemyModel and enemyModel:GetAttribute("IsEnemy") == true and not damagedModels[enemyModel] then
+		if enemyModel and enemyModel:GetAttribute("IsEnemy") == true and enemyModel:GetAttribute("Invulnerable") ~= true and not damagedModels[enemyModel] then
 			local enemyHum = enemyModel:FindFirstChildOfClass("Humanoid")
 			local enemyRoot = enemyModel:FindFirstChild("HumanoidRootPart") :: BasePart?
 			if enemyHum and enemyRoot and enemyHum.Health > 0 then
@@ -457,10 +467,16 @@ function CombatService.PerformAttack(player: Player, rawComboStep: unknown)
 					dmg = math.floor(dmg * 1.5 + 0.5)
 				end
 
-				-- Buff Elixir de Furia Andina (+30%) y mejoras de tienda
+				-- Buff Elixir de Furia Andina (+30%), Furia del Volcán (+35%+) y mejoras de tienda
 				local furyEnd = player:GetAttribute("FuryBuffEnd")
 				if type(furyEnd) == "number" and now < furyEnd then
 					dmg = math.floor(dmg * 1.30 + 0.5)
+				end
+				local volcEnd = player:GetAttribute("VolcanoFuryEnd")
+				if type(volcEnd) == "number" and now < volcEnd then
+					local vMult = tonumber(player:GetAttribute("VolcanoFuryMult")) or 1.35
+					dmg = math.floor(dmg * vMult + 0.5)
+					createImpactBurst(enemyRoot.Position + Vector3.new(0, 2.0, 0), Color3.fromRGB(255, 115, 25), Color3.fromRGB(255, 215, 70), 14)
 				end
 				local permBonus = player:GetAttribute("WeaponDamageMult")
 				if type(permBonus) == "number" and permBonus > 1.0 then
@@ -521,10 +537,12 @@ function CombatService.Init()
 		local now = os.clock()
 
 		if action == "Dodge" then
-			if now - st.LastDodgeTime >= DODGE_COOLDOWN then
+			if now - st.LastDodgeTime >= DODGE_COOLDOWN and ProgressionService.ConsumeStamina(player, 20) then
 				st.LastDodgeTime = now
 				st.DodgeIframeEnd = now + DODGE_IFRAMES
 			end
+		elseif action == "SprintTick" then
+			ProgressionService.ConsumeStamina(player, 4)
 		elseif action == "BlockStart" then
 			st.IsBlocking = true
 			st.BlockStartTime = now

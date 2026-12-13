@@ -65,11 +65,12 @@ function SetupBasilicaInterior.Run()
 	end
 	local candleTemplate = findAndArchiveTemplate("Floor_CandleCluster")
 
-	-- 1. Limpiar cualquier cámara interior vieja para evitar duplicados
-	for _, oldName in ipairs({ "BasilicaInteriorZone", "BasilicaInteriorChamber" }) do
-		local old = Workspace:FindFirstChild(oldName)
-		if old then
-			old:Destroy()
+	-- 1. Limpiar cualquier cámara interior vieja o duplicado suelto en Workspace
+	for _, oldName in ipairs({ "BasilicaInteriorZone", "BasilicaInteriorChamber", "Basilica_Interior" }) do
+		for _, child in ipairs(Workspace:GetChildren()) do
+			if child.Name == oldName then
+				child:Destroy()
+			end
 		end
 	end
 
@@ -89,7 +90,7 @@ function SetupBasilicaInterior.Run()
 	end
 	print("[SetupBasilicaInterior] Sub-mallas detectadas en Basilica_Interior: " .. table.concat(detectedSubs, ", "))
 
-	local preciseKeywords = { "Floor", "Stairs", "Galleries", "Bridge", "Catacombs", "Altar" }
+	local preciseKeywords = { "Floor", "Stairs", "Galleries", "Bridge", "Room", "Catacombs", "MiniBoss", "Altar", "Walls" }
 	local function needsPreciseCollision(inst: Instance): boolean
 		local full = inst.Name .. " " .. (inst.Parent and inst.Parent.Name or "")
 		for _, kw in ipairs(preciseKeywords) do
@@ -103,19 +104,24 @@ function SetupBasilicaInterior.Run()
 	for _, d in ipairs(interior:GetDescendants()) do
 		if d:IsA("BasePart") then
 			d.Anchored = true
-			d.CanCollide = true
-			if d:IsA("MeshPart") and needsPreciseCollision(d) then
-				pcall(function()
-					d.CollisionFidelity = Enum.CollisionFidelity.PreciseConvexDecomposition
-				end)
+			local fullName = d.Name .. " " .. (d.Parent and d.Parent.Name or "")
+			if string.find(fullName, "NoCollide", 1, true) or string.find(fullName, "Handrails", 1, true) then
+				d.CanCollide = false
+			else
+				d.CanCollide = true
+				if d:IsA("MeshPart") and needsPreciseCollision(d) then
+					pcall(function()
+						d.CollisionFidelity = Enum.CollisionFidelity.PreciseConvexDecomposition
+					end)
+				end
 			end
 		end
 	end
 
-	-- Escalar a tamaño real Roblox (37.8 m * 3.5714 ≈ 135 studs altura total de -6.8m a +31m) si llegó en metros
+	-- Escalar a tamaño real Roblox (1 m = 3.5714 studs) si el modelo llegó en metros desde Blender
 	local _, rawSz = interior:GetBoundingBox()
-	if rawSz.Y > 8 and rawSz.Y < 55 then
-		interior:ScaleTo(135.0 / rawSz.Y)
+	if rawSz.Y > 8 and rawSz.Y < 65 then
+		interior:ScaleTo(3.5714)
 	end
 
 	-- Centrar X/Z usando la caja completa de la Basílica (L1_Walls o GetBoundingBox) y alinear
@@ -186,28 +192,79 @@ function SetupBasilicaInterior.Run()
 	local catInst = interior:FindFirstChild("Catacombs_Gate", true)
 		or interior:FindFirstChild("Catacombs_Stairs", true)
 		or interior:FindFirstChild("Catacombs_Descent", true)
-	local catGatePos = Vector3.new(INTERIOR_ORIGIN.X + 36.0, floorTopY - 19.0, altarPos.Z - entranceSign * 36.0)
+	local catGatePos = Vector3.new(INTERIOR_ORIGIN.X + 41.0, floorTopY - 19.0, altarPos.Z - entranceSign * 36.0)
 	if catInst then
 		local cPos, cSz = getCenterAndSize(catInst)
 		catGatePos = Vector3.new(cPos.X, cPos.Y - cSz.Y * 0.35, cPos.Z - entranceSign * (cSz.Z * 0.42))
 	end
 	makeTrigger("CatacombsGateTrigger", CFrame.new(catGatePos), Vector3.new(10, 8, 6))
 
-	-- 4. Distribuir 30 racimos de Floor_CandleCluster con PointLight parpadeante + niebla baja
+	-- Punto dedicado de retorno desde las Catacumbas sobre el descanso sólido frente al portón mirando hacia la escalera de subida
+	local catReturnPos = catGatePos + Vector3.new(0, 1.5, entranceSign * 10.0)
+	makeTrigger(
+		"CatacombsReturnSpawn",
+		CFrame.lookAt(catReturnPos, catReturnPos + Vector3.new(0, 2.0, entranceSign * 24.0)),
+		Vector3.new(6, 1, 6)
+	)
+
+	-- Triggers de la Cámara del Mini-Jefe (Torre de la Linterna: L4_MiniBoss_Chamber + MiniBoss_LockedGate)
+	local mbChamber = interior:FindFirstChild("L4_MiniBoss_Chamber", true)
+	local mbGate = interior:FindFirstChild("MiniBoss_LockedGate", true)
+	local mbFloorY = floorTopY + 87.5
+	local mbCenter = Vector3.new(INTERIOR_ORIGIN.X, mbFloorY, altarPos.Z - entranceSign * 58.0)
+	if mbChamber then
+		local mPos, mSz = getCenterAndSize(mbChamber)
+		mbFloorY = mPos.Y - mSz.Y * 0.5 + 2.2
+		mbCenter = Vector3.new(mPos.X, mbFloorY, mPos.Z)
+	end
+	local gatePos = mbCenter + Vector3.new(0, 8.0, entranceSign * 31.0)
+	if mbGate then
+		gatePos = getCenterAndSize(mbGate)
+	end
+	makeTrigger("MiniBossGatePromptAnchor", CFrame.new(gatePos + Vector3.new(0, 0, entranceSign * 2.5)), Vector3.new(14, 14, 6))
+	makeTrigger(
+		"MiniBossSpawn",
+		CFrame.lookAt(
+			Vector3.new(mbCenter.X, mbFloorY + 3.2, gatePos.Z - entranceSign * 14.0),
+			Vector3.new(mbCenter.X, mbFloorY + 3.2, mbCenter.Z)
+		),
+		Vector3.new(6, 1, 6)
+	)
+	makeTrigger("MiniBossExitTrigger", CFrame.new(gatePos - Vector3.new(0, 1.0, entranceSign * 6.0)), Vector3.new(12, 10, 6))
+	makeTrigger(
+		"MiniBossBridgeReturn",
+		CFrame.lookAt(
+			Vector3.new(gatePos.X, mbFloorY + 3.2, gatePos.Z + entranceSign * 8.0),
+			Vector3.new(gatePos.X, mbFloorY + 3.2, gatePos.Z + entranceSign * 30.0)
+		),
+		Vector3.new(6, 1, 6)
+	)
+
+	-- Luz dorada ambiental dentro de la Torre de la Linterna (Cámara del Mini-Jefe)
+	local lanternLightPart = makeTrigger("MiniBossLanternGlow", CFrame.new(mbCenter + Vector3.new(0, 22.0, 0)), Vector3.new(2, 2, 2))
+	local lGlow = Instance.new("PointLight")
+	lGlow.Name = "LanternTowerLight"
+	lGlow.Color = Color3.fromRGB(255, 209, 92)
+	lGlow.Range = 60
+	lGlow.Brightness = 2.6
+	lGlow.Shadows = false
+	lGlow.Parent = lanternLightPart
+
+	-- 4. Distribuir racimos de Floor_CandleCluster con PointLight parpadeante + niebla baja
 	local candlesFolder = Instance.new("Model")
 	candlesFolder.Name = "InteriorCandles"
 	candlesFolder.Parent = chamber
 
 	local candleSpots: { Vector3 } = {}
-	-- 14 racimos bordeando el pasillo central de rombos (X = ±16)
-	for _, zOff in ipairs({ -96, -68, -40, -12, 16, 44, 72 }) do
-		table.insert(candleSpots, Vector3.new(INTERIOR_ORIGIN.X - 16.0, floorTopY, INTERIOR_ORIGIN.Z + zOff))
-		table.insert(candleSpots, Vector3.new(INTERIOR_ORIGIN.X + 16.0, floorTopY, INTERIOR_ORIGIN.Z + zOff))
+	-- 14 racimos bordeando el pasillo central de rombos (X = ±18)
+	for _, zOff in ipairs({ -108, -76, -44, -12, 20, 52, 84 }) do
+		table.insert(candleSpots, Vector3.new(INTERIOR_ORIGIN.X - 18.0, floorTopY, INTERIOR_ORIGIN.Z + zOff))
+		table.insert(candleSpots, Vector3.new(INTERIOR_ORIGIN.X + 18.0, floorTopY, INTERIOR_ORIGIN.Z + zOff))
 	end
-	-- 8 racimos en bases de columnas góticas (X = ±28)
-	for _, zOff in ipairs({ -72, -24, 24, 72 }) do
-		table.insert(candleSpots, Vector3.new(INTERIOR_ORIGIN.X - 28.0, floorTopY, INTERIOR_ORIGIN.Z + zOff))
-		table.insert(candleSpots, Vector3.new(INTERIOR_ORIGIN.X + 28.0, floorTopY, INTERIOR_ORIGIN.Z + zOff))
+	-- 8 racimos en bases de columnas góticas (X = ±30)
+	for _, zOff in ipairs({ -84, -28, 28, 84 }) do
+		table.insert(candleSpots, Vector3.new(INTERIOR_ORIGIN.X - 30.0, floorTopY, INTERIOR_ORIGIN.Z + zOff))
+		table.insert(candleSpots, Vector3.new(INTERIOR_ORIGIN.X + 30.0, floorTopY, INTERIOR_ORIGIN.Z + zOff))
 	end
 	-- 6 racimos en semicírculo alrededor del Altar Mayor
 	for i = 0, 5 do
@@ -219,6 +276,23 @@ function SetupBasilicaInterior.Run()
 	-- 2 racimos flanqueando el Portón de las Catacumbas
 	table.insert(candleSpots, catGatePos + Vector3.new(-4.5, -2.0, entranceSign * 4.0))
 	table.insert(candleSpots, catGatePos + Vector3.new(4.5, -2.0, entranceSign * 4.0))
+
+	-- Velas en las 2 habitaciones del Piso 1 (Sacristía y Reliquias) y las 2 salas del Piso 2
+	for _, roomName in ipairs({ "L1_Room_Sacristia", "L1_Room_Reliquias", "L2_Room_NorthWest", "L2_Room_NorthEast" }) do
+		local rInst = interior:FindFirstChild(roomName, true)
+		if rInst then
+			local rPos, rSz = getCenterAndSize(rInst)
+			local rFloorY = rPos.Y - rSz.Y * 0.5 + 1.4
+			table.insert(candleSpots, Vector3.new(rPos.X - rSz.X * 0.25, rFloorY, rPos.Z - rSz.Z * 0.25))
+			table.insert(candleSpots, Vector3.new(rPos.X + rSz.X * 0.25, rFloorY, rPos.Z + rSz.Z * 0.25))
+		end
+	end
+
+	-- 6 racimos en círculo alrededor de la Cámara del Mini-Jefe (Torre de la Linterna)
+	for i = 0, 5 do
+		local ang = math.rad(i * 60)
+		table.insert(candleSpots, Vector3.new(mbCenter.X + math.cos(ang) * 22.0, mbFloorY, mbCenter.Z + math.sin(ang) * 22.0))
+	end
 
 	for idx, spot in ipairs(candleSpots) do
 		local host: BasePart?
@@ -274,15 +348,15 @@ function SetupBasilicaInterior.Run()
 		end
 	end
 
-	-- Niebla baja mística a ras del piso de toda la nave
+	-- Niebla baja mística a ras del piso de toda la nave, habitaciones laterales y Cámara del Mini-Jefe
 	local fogFolder = Instance.new("Model")
 	fogFolder.Name = "InteriorLowFog"
 	fogFolder.Parent = chamber
-	for _, zOff in ipairs({ -90, -45, 0, 45, 90 }) do
+	local function addFogPad(pos: Vector3, size: Vector3)
 		local pad = Instance.new("Part")
 		pad.Name = "FogEmitterPad"
-		pad.Size = Vector3.new(72, 0.4, 44)
-		pad.CFrame = CFrame.new(INTERIOR_ORIGIN.X, floorTopY + 0.6, INTERIOR_ORIGIN.Z + zOff)
+		pad.Size = size
+		pad.CFrame = CFrame.new(pos)
 		pad.Transparency = 1
 		pad.Anchored = true
 		pad.CanCollide = false
@@ -305,6 +379,18 @@ function SetupBasilicaInterior.Run()
 		mist.SpreadAngle = Vector2.new(180, 15)
 		mist.Parent = pad
 	end
+
+	for _, zOff in ipairs({ -105, -52, 0, 52, 105 }) do
+		addFogPad(Vector3.new(INTERIOR_ORIGIN.X, floorTopY + 0.6, INTERIOR_ORIGIN.Z + zOff), Vector3.new(80, 0.4, 48))
+	end
+	for _, roomName in ipairs({ "L1_Room_Sacristia", "L1_Room_Reliquias" }) do
+		local rInst = interior:FindFirstChild(roomName, true)
+		if rInst then
+			local rPos, rSz = getCenterAndSize(rInst)
+			addFogPad(Vector3.new(rPos.X, floorTopY + 0.6, rPos.Z), Vector3.new(math.max(20, rSz.X * 0.7), 0.4, math.max(20, rSz.Z * 0.7)))
+		end
+	end
+	addFogPad(Vector3.new(mbCenter.X, mbFloorY + 0.6, mbCenter.Z), Vector3.new(44, 0.4, 44))
 
 	print(string.format("[SetupBasilicaInterior] Montaje completo en Workspace.BasilicaInteriorChamber: 3 triggers + %d racimos de velas + niebla baja.", #candleSpots))
 end

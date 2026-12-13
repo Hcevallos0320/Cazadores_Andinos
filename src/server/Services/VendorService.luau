@@ -9,7 +9,9 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+local ProceduralAnimator = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ProceduralAnimator"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
+local ProgressionService = require(script.Parent:WaitForChild("ProgressionService"))
 
 export type ShopItem = {
 	Id: string,
@@ -80,10 +82,34 @@ local CATALOG: { [string]: { ShopItem } } = {
 		{
 			Id = "holy_water_blessing",
 			Name = "Bendición de Agua Bendita",
-			Description = "+30% daño contra Penitentes durante 35 s.",
+			Description = "+30% daño contra Aya Huma durante 35 s.",
 			Price = 45,
 			Category = "Weapons",
 			Color = { 75, 195, 240 },
+		},
+		{
+			Id = "skill_Q",
+			Name = "[Q] Tajo del Cóndor (Habilidad)",
+			Description = "Proyecta media luna dorada perforante. Compra o sube hasta Nvl 5.",
+			Price = 100,
+			Category = "Weapons",
+			Color = { 255, 205, 65 },
+		},
+		{
+			Id = "skill_E",
+			Name = "[E] Golpe Sísmico Andino (Habilidad)",
+			Description = "Onda expansiva AoE + empuje + aturdimiento. Compra o sube hasta Nvl 5.",
+			Price = 150,
+			Category = "Weapons",
+			Color = { 255, 155, 45 },
+		},
+		{
+			Id = "skill_R",
+			Name = "[R] Furia del Volcán (Habilidad)",
+			Description = "Espada en fuego volcánico 8 s (+35% daño). Compra o sube hasta Nvl 5.",
+			Price = 200,
+			Category = "Weapons",
+			Color = { 255, 85, 25 },
 		},
 	},
 	Shields = {
@@ -229,12 +255,21 @@ local function handlePurchase(player: Player, rawItemId: unknown)
 	if type(rawItemId) ~= "string" then
 		return
 	end
+	local notify = Remotes.Get("VendorNotify")
+
+	-- Habilidades especiales comprables y mejorables (Nivel 1 al 5) validadas por ProgressionService
+	if rawItemId == "skill_Q" or rawItemId == "skill_E" or rawItemId == "skill_R" then
+		local skillKey = string.sub(rawItemId, 7, 7)
+		local ok, msg = ProgressionService.BuyOrUpgradeSkill(player, skillKey, false)
+		notify:FireClient(player, { Text = msg, Success = ok })
+		return
+	end
+
 	local item = findItemById(rawItemId)
 	if not item then
 		return
 	end
 
-	local notify = Remotes.Get("VendorNotify")
 	if not GameLoop.SpendCoins(player, item.Price) then
 		notify:FireClient(player, {
 			Text = string.format("Monedas insuficientes (%d requeridas).", item.Price),
@@ -344,6 +379,69 @@ local function ensureBreathingLoop()
 	end)
 end
 
+local function paintVendorDirect(model: Model, vendorType: string)
+	local function setPart(p: BasePart, col: Color3, mat: Enum.Material)
+		for _, c in ipairs(p:GetChildren()) do
+			if c:IsA("SurfaceAppearance") then c:Destroy() end
+		end
+		if p:IsA("MeshPart") then (p :: MeshPart).TextureID = "" end
+		p.Color = col
+		p.Material = mat
+	end
+
+	for _, d in ipairs(model:GetDescendants()) do
+		if not d:IsA("BasePart") then continue end
+		local n = d.Name
+		if vendorType == "Potions" then
+			if n == "Hair" or n == "Cloak" or n == "LowerTorso" then
+				setPart(d, Color3.fromRGB(28, 22, 20), Enum.Material.Fabric)
+			elseif n == "FacePaint" then
+				setPart(d, Color3.fromRGB(225, 220, 212), Enum.Material.SmoothPlastic)
+			elseif n == "SkullNecklace" then
+				setPart(d, Color3.fromRGB(205, 198, 180), Enum.Material.Limestone)
+			elseif n == "RedBeads" then
+				setPart(d, Color3.fromRGB(180, 28, 32), Enum.Material.SmoothPlastic)
+			elseif n == "GoldDetails" then
+				setPart(d, Color3.fromRGB(210, 165, 55), Enum.Material.Metal)
+			elseif n == "Belt" then
+				setPart(d, Color3.fromRGB(88, 48, 30), Enum.Material.Leather)
+			else
+				setPart(d, Color3.fromRGB(145, 98, 72), Enum.Material.SmoothPlastic)
+			end
+		elseif vendorType == "Weapons" then
+			if n == "Hair" or n == "Hakama" then
+				setPart(d, Color3.fromRGB(20, 20, 24), Enum.Material.Fabric)
+			elseif n == "RedBandages" then
+				setPart(d, Color3.fromRGB(135, 24, 28), Enum.Material.Fabric)
+			elseif n == "WhiteSash" then
+				setPart(d, Color3.fromRGB(215, 210, 202), Enum.Material.Fabric)
+			elseif n == "Chains" then
+				setPart(d, Color3.fromRGB(70, 72, 78), Enum.Material.Metal)
+			elseif n == "Sword_Scabbard" then
+				setPart(d, Color3.fromRGB(58, 38, 32), Enum.Material.Wood)
+			elseif n == "Sword_Hilt" then
+				setPart(d, Color3.fromRGB(78, 52, 95), Enum.Material.Fabric)
+			elseif n == "Sword_Gold" then
+				setPart(d, Color3.fromRGB(205, 165, 60), Enum.Material.Metal)
+			else
+				setPart(d, Color3.fromRGB(205, 202, 198), Enum.Material.SmoothPlastic)
+			end
+		elseif vendorType == "Shields" then
+			if n == "Cloak" then
+				setPart(d, Color3.fromRGB(16, 16, 20), Enum.Material.Fabric)
+			elseif n == "Hair" then
+				setPart(d, Color3.fromRGB(105, 24, 28), Enum.Material.SmoothPlastic)
+			elseif n == "Eyes" then
+				setPart(d, Color3.fromRGB(255, 185, 45), Enum.Material.Neon)
+			elseif n == "Cross" then
+				setPart(d, Color3.fromRGB(175, 140, 55), Enum.Material.Metal)
+			else
+				setPart(d, Color3.fromRGB(185, 192, 198), Enum.Material.SmoothPlastic)
+			end
+		end
+	end
+end
+
 local function registerVendorModel(model: Model)
 	if registeredVendors[model] then
 		return
@@ -355,24 +453,52 @@ local function registerVendorModel(model: Model)
 	registeredVendors[model] = true
 	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 
-	-- Auto-escalar si Roblox importó 1m = 1 stud (~1.7 studs) -> ~6.1 studs (1.72 m)
-	local _, rawSize = model:GetBoundingBox()
-	if rawSize.Y > 0.5 and rawSize.Y < 3.5 then
-		local prevBottom = model:GetBoundingBox().Position.Y - rawSize.Y * 0.5
-		model:ScaleTo(6.1 / rawSize.Y)
-		local newCF, newSize = model:GetBoundingBox()
-		local newBottom = newCF.Position.Y - newSize.Y * 0.5
-		model:PivotTo(model:GetPivot() + Vector3.new(0, prevBottom - newBottom, 0))
-	end
-
-	for _, d in ipairs(model:GetDescendants()) do
-		if d:IsA("BasePart") then
-			d.Anchored = true
+	local isR15NPC = model:GetAttribute("IsR15NPC") == true
+	if not isR15NPC then
+		paintVendorDirect(model, vendorType)
+		-- Auto-escalar si Roblox importó 1m = 1 stud (~1.7 studs) -> ~6.1 studs (1.72 m)
+		local _, rawSize = model:GetBoundingBox()
+		if rawSize.Y > 0.5 and rawSize.Y < 3.5 then
+			local prevBottom = model:GetBoundingBox().Position.Y - rawSize.Y * 0.5
+			model:ScaleTo(6.1 / rawSize.Y)
+			local newCF, newSize = model:GetBoundingBox()
+			local newBottom = newCF.Position.Y - newSize.Y * 0.5
+			model:PivotTo(model:GetPivot() + Vector3.new(0, prevBottom - newBottom, 0))
+		end
+		for _, d in ipairs(model:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.Anchored = true
+			end
+		end
+	else
+		-- Avatar R15 nativo: solo HumanoidRootPart anclado para conservar Motor6D de respiración
+		for _, d in ipairs(model:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.Anchored = (d.Name == "HumanoidRootPart")
+			end
+		end
+		-- Animación idle suave usando Motor6D Waist y Neck nativos del R15
+		local waist = model:FindFirstChild("Waist", true)
+		local neck = model:FindFirstChild("Neck", true)
+		if waist and waist:IsA("Motor6D") then
+			local baseWaist = waist.C0
+			local baseNeck = if neck and neck:IsA("Motor6D") then neck.C0 else nil
+			local phase = math.random() * math.pi * 2
+			RunService.Heartbeat:Connect(function()
+				if not model.Parent or not waist.Parent then return end
+				local t = os.clock()
+				local b = math.sin(t * 2.0 + phase)
+				waist.C0 = baseWaist * CFrame.new(0, b * 0.03, 0) * CFrame.Angles(math.rad(b * 1.4), 0, 0)
+				if neck and neck:IsA("Motor6D") and baseNeck then
+					neck.C0 = baseNeck * CFrame.Angles(math.rad(b * 1.5), math.rad(math.sin(t * 0.8 + phase) * 5), 0)
+				end
+			end)
 		end
 	end
 
-	-- Anclar ProximityPrompt en Torso/Head/PrimaryPart
-	local anchorPart = resolveBasePart(model:FindFirstChild("Torso", true))
+	-- Anclar ProximityPrompt en UpperTorso/Head/HumanoidRootPart
+	local anchorPart = resolveBasePart(model:FindFirstChild("UpperTorso", true))
+		or resolveBasePart(model:FindFirstChild("Torso", true))
 		or resolveBasePart(model:FindFirstChild("Head", true))
 		or model.PrimaryPart
 		or model:FindFirstChildWhichIsA("BasePart", true)
@@ -394,6 +520,7 @@ local function registerVendorModel(model: Model)
 		prompt.Parent = anchorPart
 
 		prompt.Triggered:Connect(function(player: Player)
+			ProceduralAnimator.TriggerVendorGreet(model)
 			local stats = GameLoop.GetStats(player)
 			Remotes.Get("VendorOpen"):FireClient(player, {
 				VendorType = vendorType,
@@ -404,20 +531,10 @@ local function registerVendorModel(model: Model)
 		end)
 	end
 
-	-- Animación procedural suave de respiración en Head y Torso
-	local headInst = model:FindFirstChild("Head", true)
-	local torsoInst = model:FindFirstChild("Torso", true)
-	animatedVendors[model] = {
-		Model = model,
-		Head = headInst,
-		Torso = torsoInst,
-		HeadBaseCF = headInst and getPivotOrCFrame(headInst) or nil,
-		TorsoBaseCF = torsoInst and getPivotOrCFrame(torsoInst) or nil,
-		Phase = math.random() * math.pi * 2,
-	}
-	ensureBreathingLoop()
+	-- Animación procedural viva 60 FPS (respiración + seguimiento de cabeza + saludo al hablar)
+	ProceduralAnimator.RegisterVendor(model)
 
-	print(string.format("[VendorService] Mercader registrado: %s (VendorType = %s)", model.Name, vendorType))
+	print(string.format("[VendorService] Mercader registrado con ProceduralAnimator: %s (VendorType = %s)", model.Name, vendorType))
 end
 
 function VendorService.Init()

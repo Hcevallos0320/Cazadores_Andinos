@@ -36,6 +36,10 @@
       "BasilicaInteriorChamber": {
         "$className": "Folder",
         "$ignoreUnknownInstances": true
+      },
+      "CatacombsChamber": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true
       }
     },
     "Lighting": {

@@ -15,6 +15,8 @@ local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+local SoundController = require(script.Parent:WaitForChild("Controllers"):WaitForChild("SoundController"))
+local CombatController = require(script.Parent:WaitForChild("Controllers"):WaitForChild("CombatController"))
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -177,7 +179,8 @@ end
 
 local function performDodgeDash(char: Model)
 	local now = os.clock()
-	if now - lastDodgeTime < DODGE_COOLDOWN or stamina < 15 then
+	local curStam = tonumber(player:GetAttribute("Stamina")) or stamina
+	if now - lastDodgeTime < DODGE_COOLDOWN or curStam < 20 then
 		return
 	end
 	local hum = char:FindFirstChildOfClass("Humanoid")
@@ -195,33 +198,79 @@ local function performDodgeDash(char: Model)
 	clearExistingImpulses(root)
 
 	lastDodgeTime = now
-	stamina = math.max(0, stamina - 18)
+	stamina = math.max(0, curStam - 20)
 	player:SetAttribute("Stamina", math.floor(stamina))
-	dodgeAnimEnd = now + 0.24
+	dodgeAnimEnd = now + 0.28
 
 	-- Dirección WASD si se mueve, o paso atrás (-LookVector) si no presiona WASD
 	local moveDir = hum.MoveDirection
 	local dashDir = if moveDir.Magnitude > 0.1 then moveDir else -root.CFrame.LookVector
 	applyPlaneImpulse(char, dashDir, 54, 0.22)
 	combatStateRemote:FireServer({ Action = "Dodge" })
+	SoundController.PlaySFX("DodgeWhoosh", 1.0)
 
-	-- Estela de viento blanca al esquivar
+	-- Estela de viento/ceniza visible (Trail en HumanoidRootPart solo durante los 0.28 s del Dash)
+	local dashTrail = root:FindFirstChild("DashWindTrail") :: Trail?
+	if not dashTrail then
+		local aTop = Instance.new("Attachment")
+		aTop.Name = "DashTrailTop"
+		aTop.Position = Vector3.new(0, 1.8, 0)
+		aTop.Parent = root
+		local aBot = Instance.new("Attachment")
+		aBot.Name = "DashTrailBot"
+		aBot.Position = Vector3.new(0, -1.8, 0)
+		aBot.Parent = root
+
+		local tr = Instance.new("Trail")
+		tr.Name = "DashWindTrail"
+		tr.Attachment0 = aTop
+		tr.Attachment1 = aBot
+		tr.Lifetime = 0.24
+		tr.MinLength = 0.08
+		tr.LightEmission = 0.45
+		tr.Color = ColorSequence.new(Color3.fromRGB(232, 236, 240), Color3.fromRGB(150, 155, 165))
+		tr.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.22),
+			NumberSequenceKeypoint.new(0.6, 0.55),
+			NumberSequenceKeypoint.new(1, 1.0),
+		})
+		tr.Enabled = false
+		tr.Parent = root
+		dashTrail = tr
+	end
+	if dashTrail then
+		dashTrail.Enabled = true
+		task.delay(0.28, function()
+			if dashTrail and dashTrail.Parent then
+				dashTrail.Enabled = false
+			end
+		end)
+	end
+
+	-- Ráfaga rápida de partículas de aire/ceniza hacia atrás
 	local wind = Instance.new("ParticleEmitter")
-	wind.Color = ColorSequence.new(Color3.fromRGB(240, 248, 255), Color3.fromRGB(180, 210, 255))
-	wind.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.1), NumberSequenceKeypoint.new(1, 0) })
-	wind.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.25), NumberSequenceKeypoint.new(1, 1) })
-	wind.Lifetime = NumberRange.new(0.18, 0.32)
-	wind.Speed = NumberRange.new(3, 8)
-	wind.SpreadAngle = Vector2.new(35, 35)
-	wind.Rate = 45
+	wind.Color = ColorSequence.new(Color3.fromRGB(225, 228, 232), Color3.fromRGB(130, 132, 140))
+	wind.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.25), NumberSequenceKeypoint.new(1, 0) })
+	wind.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.28), NumberSequenceKeypoint.new(1, 1) })
+	wind.Lifetime = NumberRange.new(0.20, 0.34)
+	wind.Speed = NumberRange.new(6, 14)
+	wind.SpreadAngle = Vector2.new(32, 32)
+	wind.Rate = 55
 	wind.Parent = root
-	task.delay(0.22, function()
+	wind:Emit(14)
+	task.delay(0.26, function()
 		if wind and wind.Parent then
 			wind.Enabled = false
 		end
 	end)
 	Debris:AddItem(wind, 0.55)
 end
+
+CombatController.SetDodgeHandler(function()
+	if player.Character then
+		performDodgeDash(player.Character)
+	end
+end)
 
 local function showFloatingText(worldPos: Vector3, text: string, color: Color3, textSize: number)
 	local anchor = Instance.new("Part")
@@ -489,6 +538,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 
 		-- Sin impulso forzado en ataques normales: el jugador mantiene 100% control WASD y prioridad de Shift
 		attackRemote:FireServer(comboStep)
+		SoundController.PlaySFX("SwordSwing", comboStep == 3 and 0.90 or 1.0)
 	end
 end)
 

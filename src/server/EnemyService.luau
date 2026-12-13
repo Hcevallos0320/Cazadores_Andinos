@@ -13,13 +13,48 @@ local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("R
 local CombatService = require(script.Parent:WaitForChild("CombatService"))
 local DemonAnimator = require(script.Parent:WaitForChild("DemonAnimator"))
 local GameLoop = require(script.Parent:WaitForChild("GameLoop"))
+local ProgressionService = require(script.Parent:WaitForChild("Services"):WaitForChild("ProgressionService"))
 
 local EnemyService = {}
 local lastAttackerByEnemy: { [Model]: Player } = {}
+local consecutiveHitsByEnemy: { [Model]: { Count: number, LastTime: number } } = {}
 local loggedRigOnce = false
 
 function EnemyService.RegisterDamageSource(player: Player, enemyModel: Model)
 	lastAttackerByEnemy[enemyModel] = player
+	DemonAnimator.TriggerHitReaction(enemyModel)
+
+	-- Reacción defensiva de Aya Huma: tras 3 golpes seguidos sin ser aturdido por Parry, da un backstep para romper el combo
+	if enemyModel:GetAttribute("IsBoss") == true then
+		return
+	end
+	local now = os.clock()
+	local stunUntil = enemyModel:GetAttribute("StunUntil")
+	if type(stunUntil) == "number" and now < stunUntil then
+		consecutiveHitsByEnemy[enemyModel] = nil
+		return
+	end
+
+	local tracker = consecutiveHitsByEnemy[enemyModel]
+	if not tracker or (now - tracker.LastTime) > 2.8 then
+		tracker = { Count = 1, LastTime = now }
+		consecutiveHitsByEnemy[enemyModel] = tracker
+	else
+		tracker.Count += 1
+		tracker.LastTime = now
+	end
+
+	if tracker.Count >= 3 then
+		tracker.Count = 0
+		local enemyRoot = enemyModel:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local pRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if enemyRoot and pRoot then
+			local away = (enemyRoot.Position - pRoot.Position) * Vector3.new(1, 0, 1)
+			away = if away.Magnitude > 0.1 then away.Unit else -enemyRoot.CFrame.LookVector
+			enemyRoot.AssemblyLinearVelocity = away * 46 + Vector3.new(0, 10, 0)
+			enemyModel:SetAttribute("TriggerCounterAttack", now)
+		end
+	end
 end
 
 local function raycastGroundY(x: number, z: number, fallbackY: number): number
@@ -133,7 +168,8 @@ local function styleDemonVisual(visual: Instance)
 		Demon_RightFoot = { Color = Color3.fromRGB(46, 36, 30), Mat = Enum.Material.Leather },
 	}
 	for _, desc in ipairs(visual:GetDescendants()) do
-		if desc:IsA("BasePart") and not desc:FindFirstChildOfClass("SurfaceAppearance") then
+		local hasMeshTexture = desc:IsA("MeshPart") and (desc :: MeshPart).TextureID ~= ""
+		if desc:IsA("BasePart") and not desc:FindFirstChildOfClass("SurfaceAppearance") and not hasMeshTexture then
 			local key = desc.Name
 			if not palette[key] and desc.Parent then
 				key = desc.Parent.Name
@@ -151,7 +187,7 @@ local function styleDemonVisual(visual: Instance)
 end
 
 local function attachHeadRedGlow(demonModel: Model, root: BasePart)
-	local head = resolveBasePart(demonModel:FindFirstChild("Demon_Head", true))
+	local head = resolveBasePart(demonModel:FindFirstChild("Demon_Head", true) or demonModel:FindFirstChild("Head", true))
 	local host = head or root
 	local glow = Instance.new("PointLight")
 	glow.Name = "DemonHeadRedGlow"
@@ -171,7 +207,11 @@ local function attachGreatsword(demonModel: Model, rootPart: BasePart)
 		return
 	end
 
-	local rightHand = resolveBasePart(demonModel:FindFirstChild("Demon_RightHand", true))
+	local rightHand = resolveBasePart(
+		demonModel:FindFirstChild("RightHand_Attachment", true)
+			or demonModel:FindFirstChild("Demon_RightHand", true)
+			or demonModel:FindFirstChild("RightHand", true)
+	)
 	local anchorPart = rightHand or rootPart
 
 	local sword = swordTemplate:Clone()
@@ -287,19 +327,28 @@ local function buildFallbackVisibleDemon(groundedPos: Vector3, container: Folder
 	return demon
 end
 
-local function findDemonTemplate(): Instance?
+local function findDemonTemplate(preferredName: string?): Instance?
 	local assets = ReplicatedStorage:FindFirstChild("Assets")
 	local enemies = assets and assets:FindFirstChild("Enemies")
 	if not enemies then
 		return nil
 	end
-	return enemies:FindFirstChild("Demon_Penitent") or enemies:FindFirstChild("01_Demon_Penitent")
+	if preferredName then
+		local pref = enemies:FindFirstChild(preferredName)
+		if pref then
+			return pref
+		end
+	end
+	return enemies:FindFirstChild("AyaHuma")
+		or enemies:FindFirstChild("Penitent_Stylized")
+		or enemies:FindFirstChild("Demon_Penitent")
+		or enemies:FindFirstChild("01_Demon_Penitent")
 end
 
 local function buildDemonFromTemplate(
 	spawnPos: Vector3,
 	container: Folder,
-	opts: { DisplayName: string?, MaxHealth: number?, CoinReward: number?, SkipGroundRaycast: boolean? }?
+	opts: { DisplayName: string?, MaxHealth: number?, CoinReward: number?, SkipGroundRaycast: boolean?, TemplateName: string? }?
 ): Model
 	local groundY = if (opts and opts.SkipGroundRaycast) then spawnPos.Y else raycastGroundY(spawnPos.X, spawnPos.Z, spawnPos.Y)
 	local groundedPos = Vector3.new(spawnPos.X, groundY, spawnPos.Z)
@@ -308,7 +357,7 @@ local function buildDemonFromTemplate(
 	local maxHP = (opts and opts.MaxHealth) or Config.Demon.MaxHealth
 	local coinReward = (opts and opts.CoinReward) or Config.Demon.CoinReward
 
-	local template = findDemonTemplate()
+	local template = findDemonTemplate(opts and opts.TemplateName or nil)
 	if not template then
 		warn("[EnemyService] No se encontró ReplicatedStorage.Assets.Enemies.Demon_Penitent (ni 01_Demon_Penitent). Usando rig temporal visible.")
 		local fb = buildFallbackVisibleDemon(groundedPos, container)
@@ -317,7 +366,7 @@ local function buildDemonFromTemplate(
 	end
 
 	local demon = Instance.new("Model")
-	demon.Name = "PenitenteDelAbismo"
+	demon.Name = "AyaHuma"
 	demon:SetAttribute("IsEnemy", true)
 	demon:SetAttribute("CoinReward", coinReward)
 	demon.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
@@ -327,13 +376,9 @@ local function buildDemonFromTemplate(
 	visual.Parent = demon
 
 	if visual:IsA("Model") then
-		if not visual.PrimaryPart then
-			local firstPart = visual:FindFirstChildWhichIsA("BasePart", true)
-			if firstPart then
-				visual.PrimaryPart = firstPart
-			end
-		end
-		-- Auto-escalar a ~11.2 studs (10 studs cuerpo + halo) si Roblox importó 1m = 1 stud (~3.3 studs)
+		-- Usar WorldPivot en ejes del mundo (evita que PrimaryPart rotado de FBX invierta GetBoundingBox)
+		visual.PrimaryPart = nil
+		-- Auto-escalar a ~11.2 studs (cuerpo + halo) si Roblox importó 1m = 1 stud (~1.9–3.3 studs)
 		local _, rawSize = visual:GetBoundingBox()
 		if rawSize.Y > 0.1 and rawSize.Y < 7.0 then
 			visual:ScaleTo(11.2 / rawSize.Y)
@@ -436,7 +481,14 @@ local function findNearestPlayer(pos: Vector3, maxDist: number): (Player?, BaseP
 	return bestPlayer, bestRoot, bestDist
 end
 
-local function runDemonAI(demon: Model, homePos: Vector3, container: Folder)
+type DemonAIOpts = {
+	AttackDamage: number?,
+	LeashRadius: number?,
+	ZoneName: string?,
+	RespawnOpts: { DisplayName: string?, MaxHealth: number?, CoinReward: number?, SkipGroundRaycast: boolean?, TemplateName: string? }?,
+}
+
+local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiOpts: DemonAIOpts?)
 	local humanoid = demon:FindFirstChildOfClass("Humanoid")
 	local root = demon:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not humanoid or not root then
@@ -445,7 +497,14 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder)
 
 	local alive = true
 	local lastAttack = 0.0
+	local lastGapCloser = 0.0
+	local strafeSign = if math.random() < 0.5 then 1 else -1
+	local nextStrafeFlip = 0.0
 	local nextPatrol = 0.0
+	local attackDmg = (aiOpts and aiOpts.AttackDamage) or Config.Demon.AttackDamage
+	local leashRadius = aiOpts and aiOpts.LeashRadius
+	local zoneName = (aiOpts and aiOpts.ZoneName) or "Plaza"
+	demon:SetAttribute("EnemyZone", zoneName)
 
 	humanoid.Died:Connect(function()
 		if not alive then
@@ -459,36 +518,44 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder)
 			killer = p
 		end
 		lastAttackerByEnemy[demon] = nil
+		consecutiveHitsByEnemy[demon] = nil
 
 		if killer then
 			local rewardAttr = demon:GetAttribute("CoinReward")
 			local reward = if type(rewardAttr) == "number" then rewardAttr else Config.Demon.CoinReward
 			GameLoop.AddKillReward(killer, reward)
+			local xpGain = if zoneName == "Catacombs" then 90 else 45
+			ProgressionService.AddXP(killer, xpGain)
 		end
 
+		-- Muerte dramática fluida: cae de rodillas -> colapsa al suelo + cenizas oscuras (cero explosión de piezas)
+		humanoid.BreakJointsOnDeath = false
+		DemonAnimator.TriggerDeathCollapse(demon)
+		Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "DeathAshes", Position = root.Position + Vector3.new(0, 2.5, 0), Theme = "AyaHuma" })
+
 		local deathFX = Instance.new("ParticleEmitter")
-		deathFX.Color = ColorSequence.new(Color3.fromRGB(255, 45, 35), Color3.fromRGB(25, 10, 15))
-		deathFX.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.4), NumberSequenceKeypoint.new(1, 0) })
-		deathFX.Lifetime = NumberRange.new(0.4, 0.8)
-		deathFX.Speed = NumberRange.new(4, 14)
-		deathFX.SpreadAngle = Vector2.new(180, 180)
+		deathFX.Color = ColorSequence.new(Color3.fromRGB(38, 32, 42), Color3.fromRGB(165, 35, 30))
+		deathFX.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.8), NumberSequenceKeypoint.new(1, 0) })
+		deathFX.Lifetime = NumberRange.new(0.6, 1.2)
+		deathFX.Speed = NumberRange.new(2, 8)
+		deathFX.SpreadAngle = Vector2.new(180, 90)
 		deathFX.Rate = 0
 		deathFX.Parent = root
-		deathFX:Emit(28)
+		deathFX:Emit(32)
 
 		for _, d in ipairs(demon:GetDescendants()) do
 			if d:IsA("BasePart") then
 				d.CanCollide = false
 				d.CanQuery = false
-				d.Transparency = math.min(1, d.Transparency + 0.55)
 			end
 		end
-		Debris:AddItem(demon, 1.4)
+		root.Anchored = true
+		Debris:AddItem(demon, 1.8)
 
 		task.delay(Config.Demon.RespawnDelay, function()
 			if container.Parent then
-				local fresh = buildDemonFromTemplate(homePos, container)
-				runDemonAI(fresh, homePos, container)
+				local fresh = buildDemonFromTemplate(homePos, container, aiOpts and aiOpts.RespawnOpts or nil)
+				runDemonAI(fresh, homePos, container, aiOpts)
 			end
 		end)
 	end)
@@ -504,19 +571,73 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder)
 				continue
 			end
 
-			-- Si el demonio se acercó demasiado al borde de la Zona 1 (Paseo Comercial Seguro), regresa a su patrulla
-			if root.Position.Z > (maxCombatZ - 2.0) then
+			-- Leashing por zona: en Plaza respeta CombatZoneMaxZ; en Catacumbas/zonas cerradas respeta LeashRadius (35 studs)
+			if leashRadius then
+				local distHome = (root.Position - homePos).Magnitude
+				if distHome > leashRadius then
+					humanoid.WalkSpeed = Config.Demon.WalkSpeed
+					humanoid:MoveTo(homePos)
+					task.wait(0.6)
+					continue
+				end
+			elseif zoneName == "Plaza" and root.Position.Z > (maxCombatZ - 2.0) then
 				humanoid.WalkSpeed = Config.Demon.WalkSpeed
 				humanoid:MoveTo(homePos)
 				task.wait(0.6)
 				continue
 			end
 
-			local targetPlayer, targetRoot, dist = findNearestPlayer(root.Position, Config.Demon.AggroRange)
+			local searchRange = if leashRadius then math.min(Config.Demon.AggroRange, leashRadius) else Config.Demon.AggroRange
+			local targetPlayer, targetRoot, dist = findNearestPlayer(root.Position, searchRange)
+			if targetRoot and leashRadius and (targetRoot.Position - homePos).Magnitude > (leashRadius + 6) then
+				targetPlayer, targetRoot = nil, nil
+			end
 
 			if targetPlayer and targetRoot then
+				local now = os.clock()
+				-- Si acaba de hacer backstep defensivo, reinicia cooldown para contraatacar al instante
+				local counterAt = demon:GetAttribute("TriggerCounterAttack")
+				if type(counterAt) == "number" and (now - counterAt) < 0.45 then
+					lastAttack = 0
+					demon:SetAttribute("TriggerCounterAttack", nil)
+				end
+
+				-- 4. Salto / Estocada Caza-Fugas si el jugador se aleja entre 16 y 26 studs
+				if dist >= 16 and dist <= 26 and (now - lastGapCloser) >= 4.2 and (now - lastAttack) >= 1.1 then
+					lastGapCloser = now
+					lastAttack = now
+					humanoid:MoveTo(root.Position)
+					local lookTarget = Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z)
+					root.CFrame = CFrame.lookAt(root.Position, lookTarget)
+					DemonAnimator.TriggerAttack(demon, "LungeThrust")
+
+					local hl = Instance.new("Highlight")
+					hl.FillColor = Color3.fromRGB(235, 35, 85)
+					hl.OutlineColor = Color3.fromRGB(255, 210, 110)
+					hl.FillTransparency = 0.35
+					hl.Adornee = demon
+					hl.Parent = demon
+					task.wait(0.35)
+					if hl.Parent then hl:Destroy() end
+
+					if alive and demon.Parent and targetRoot.Parent then
+						local stunC = demon:GetAttribute("StunUntil")
+						if not (type(stunC) == "number" and os.clock() < stunC) then
+							local fwd = (targetRoot.Position - root.Position) * Vector3.new(1, 0, 1)
+							if fwd.Magnitude > 0.1 then
+								root.AssemblyLinearVelocity = fwd.Unit * 58 + Vector3.new(0, 7, 0)
+							end
+							task.wait(0.22)
+							if alive and demon.Parent and targetRoot.Parent and (targetRoot.Position - root.Position).Magnitude <= 12.5 then
+								CombatService.ResolveIncomingEnemyHit(targetPlayer, demon, math.round(attackDmg * 1.2))
+							end
+						end
+					end
+					task.wait(0.35)
+					continue
+				end
+
 				if dist <= Config.Demon.AttackRange then
-					local now = os.clock()
 					if now - lastAttack >= Config.Demon.AttackCooldown then
 						lastAttack = now
 						humanoid:MoveTo(root.Position)
@@ -524,31 +645,85 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder)
 						local lookTarget = Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z)
 						root.CFrame = CFrame.lookAt(root.Position, lookTarget)
 
-						-- Inicia animación procedural de ataque (0.45s windup -> 0.19s tajo -> 0.28s recovery)
-						DemonAnimator.TriggerAttack(demon)
+						-- Alternar dinámicamente: Combo 2 Golpes (QuickSlash+Revés), Delayed Overhead (0.75s) y LungeThrust
+						local roll = math.random(1, 3)
+						local atkType: "QuickSlash" | "OverheadSlam" | "LungeThrust" = if roll == 1
+							then "QuickSlash"
+							elseif roll == 2 then "OverheadSlam"
+							else "LungeThrust"
+						local windupSec = if atkType == "QuickSlash" then 0.35 elseif atkType == "OverheadSlam" then 0.75 else 0.42
+						local dmgMult = if atkType == "OverheadSlam" then 1.50 elseif atkType == "LungeThrust" then 1.20 else 1.0
+
+						DemonAnimator.TriggerAttack(demon, atkType)
+						Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "Telegraph", Position = root.Position + Vector3.new(0, 3.2, 0), Theme = "AyaHuma" })
 
 						local telegraph = Instance.new("Highlight")
-						telegraph.FillColor = Color3.fromRGB(255, 25, 25)
-						telegraph.OutlineColor = Color3.fromRGB(255, 190, 90)
-						telegraph.FillTransparency = 0.45
+						telegraph.FillColor = if atkType == "OverheadSlam"
+							then Color3.fromRGB(255, 165, 25)
+							elseif atkType == "LungeThrust" then Color3.fromRGB(235, 30, 85)
+							else Color3.fromRGB(255, 55, 40)
+						telegraph.OutlineColor = Color3.fromRGB(255, 220, 110)
+						telegraph.FillTransparency = if atkType == "OverheadSlam" then 0.22 else 0.42
 						telegraph.Adornee = demon
 						telegraph.Parent = demon
 
-						task.wait(Config.Demon.TelegraphDuration)
+						task.wait(windupSec)
 						if telegraph.Parent then
 							telegraph:Destroy()
 						end
 
-						-- Destello carmesí en el espadón al descargar el tajo
+						-- Impulso de embestida en LungeThrust
+						if atkType == "LungeThrust" and alive and demon.Parent then
+							local fwd = (lookTarget - root.Position) * Vector3.new(1, 0, 1)
+							if fwd.Magnitude > 0.1 then
+								root.AssemblyLinearVelocity = fwd.Unit * 48 + Vector3.new(0, 4, 0)
+							end
+						end
+
 						local swordModel = demon:FindFirstChild("EquippedGreatsword")
 						if swordModel then
+							local bladeP = resolveBasePart(swordModel)
+							if bladeP then
+								Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SwingTrail", Part = bladeP, Theme = "AyaHuma", Duration = 0.32 })
+							end
+						end
+						if atkType == "OverheadSlam" and alive and demon.Parent then
+							Remotes.Get("EnemyVFX"):FireAllClients({
+								Kind = "GroundWave",
+								Position = root.Position + root.CFrame.LookVector * 5.0 - Vector3.new(0, 2.8, 0),
+								Radius = 9,
+								Theme = "AyaHuma",
+							})
+						end
+						if swordModel then
 							local bladeGlow = Instance.new("Highlight")
-							bladeGlow.FillColor = Color3.fromRGB(255, 30, 25)
-							bladeGlow.OutlineColor = Color3.fromRGB(255, 190, 120)
+							bladeGlow.FillColor = if atkType == "OverheadSlam" then Color3.fromRGB(255, 175, 35) else Color3.fromRGB(255, 40, 30)
+							bladeGlow.OutlineColor = Color3.fromRGB(255, 225, 130)
 							bladeGlow.FillTransparency = 0.15
 							bladeGlow.Adornee = swordModel
 							bladeGlow.Parent = swordModel
-							Debris:AddItem(bladeGlow, 0.22)
+							Debris:AddItem(bladeGlow, 0.24)
+						end
+
+						if atkType == "OverheadSlam" and alive and demon.Parent then
+							local slamPart = Instance.new("Part")
+							slamPart.Size = Vector3.new(4, 0.5, 4)
+							slamPart.CFrame = CFrame.new(root.Position + root.CFrame.LookVector * 5.0 - Vector3.new(0, 2.8, 0))
+							slamPart.Transparency = 1
+							slamPart.Anchored = true
+							slamPart.CanCollide = false
+							slamPart.CanQuery = false
+							slamPart.Parent = Workspace
+							local sparks = Instance.new("ParticleEmitter")
+							sparks.Color = ColorSequence.new(Color3.fromRGB(255, 185, 65), Color3.fromRGB(140, 110, 95))
+							sparks.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.2), NumberSequenceKeypoint.new(1, 0) })
+							sparks.Lifetime = NumberRange.new(0.35, 0.7)
+							sparks.Speed = NumberRange.new(10, 22)
+							sparks.SpreadAngle = Vector2.new(80, 80)
+							sparks.Rate = 0
+							sparks.Parent = slamPart
+							sparks:Emit(26)
+							Debris:AddItem(slamPart, 1.0)
 						end
 
 						if alive and demon.Parent and targetRoot.Parent then
@@ -557,40 +732,68 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder)
 								continue
 							end
 							local hitDist = (targetRoot.Position - root.Position).Magnitude
+							local hitReach = if atkType == "LungeThrust" then (Config.Demon.AttackRange + 4.5) else (Config.Demon.AttackRange + 2.8)
 							local targetChar = targetRoot.Parent
 							local targetHum = targetChar and targetChar:FindFirstChildOfClass("Humanoid")
-							if targetHum and targetHum.Health > 0 and hitDist <= (Config.Demon.AttackRange + 2.5) then
-								local killed = CombatService.ResolveIncomingEnemyHit(targetPlayer, demon, Config.Demon.AttackDamage)
+							if targetHum and targetHum.Health > 0 and hitDist <= hitReach then
+								local finalDmg = math.round(attackDmg * dmgMult)
+								local killed = CombatService.ResolveIncomingEnemyHit(targetPlayer, demon, finalDmg)
 								if killed then
-									-- Animación dramática de remate triunfal del Penitente (1.8s) + aviso al cliente
 									DemonAnimator.TriggerVictoryPose(demon, 1.8)
-									if swordModel then
-										local vGlow = Instance.new("Highlight")
-										vGlow.FillColor = Color3.fromRGB(255, 35, 25)
-										vGlow.OutlineColor = Color3.fromRGB(255, 195, 80)
-										vGlow.FillTransparency = 0.1
-										vGlow.Adornee = swordModel
-										vGlow.Parent = swordModel
-										Debris:AddItem(vGlow, 1.8)
-										local bladePart = resolveBasePart(swordModel)
-										if bladePart then
-											local fire = Instance.new("Fire")
-											fire.Color = Color3.fromRGB(255, 65, 25)
-											fire.SecondaryColor = Color3.fromRGB(160, 15, 20)
-											fire.Size = 5
-											fire.Parent = bladePart
-											Debris:AddItem(fire, 1.8)
-										end
-									end
 									Remotes.Get("PlayerExecuted"):FireClient(targetPlayer, { Demon = demon })
 									task.wait(1.8)
+									continue
+								end
+							end
+
+							-- 2. Combo de 2 Golpes: si fue QuickSlash y no lo parrearon, suelta un revés 0.35s después
+							if atkType == "QuickSlash" and alive and demon.Parent and targetRoot.Parent then
+								task.wait(0.35)
+								local stun2 = demon:GetAttribute("StunUntil")
+								if alive and demon.Parent and targetRoot.Parent and not (type(stun2) == "number" and os.clock() < stun2) then
+									local look2 = Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z)
+									root.CFrame = CFrame.lookAt(root.Position, look2)
+									DemonAnimator.TriggerAttack(demon, "QuickSlash")
+									if (targetRoot.Position - root.Position).Magnitude <= (Config.Demon.AttackRange + 3.0) then
+										local killed2 = CombatService.ResolveIncomingEnemyHit(targetPlayer, demon, math.round(attackDmg * 0.95))
+										if killed2 then
+											DemonAnimator.TriggerVictoryPose(demon, 1.8)
+											Remotes.Get("PlayerExecuted"):FireClient(targetPlayer, { Demon = demon })
+											task.wait(1.8)
+										end
+									end
 								end
 							end
 						end
-						task.wait(0.45)
+						task.wait(0.35)
 					else
-						task.wait(0.25)
+						-- Rodeo lateral táctico mientras recarga entre ataques
+						if now >= nextStrafeFlip then
+							nextStrafeFlip = now + 1.4
+							strafeSign = -strafeSign
+						end
+						local toP = (targetRoot.Position - root.Position) * Vector3.new(1, 0, 1)
+						if toP.Magnitude > 0.1 then
+							local rightVec = toP.Unit:Cross(Vector3.new(0, 1, 0))
+							humanoid.WalkSpeed = Config.Demon.WalkSpeed * 0.95
+							humanoid:MoveTo(root.Position + rightVec * (strafeSign * 7.5))
+						end
+						task.wait(0.22)
 					end
+				elseif dist <= 15.5 then
+					-- 1. Movimiento táctico (Strafe encorvado rodeando al jugador al acercarse a 14 studs)
+					if now >= nextStrafeFlip then
+						nextStrafeFlip = now + 1.5
+						strafeSign = -strafeSign
+					end
+					local toP = (targetRoot.Position - root.Position) * Vector3.new(1, 0, 1)
+					if toP.Magnitude > 0.1 then
+						local dir = toP.Unit
+						local rightVec = dir:Cross(Vector3.new(0, 1, 0))
+						humanoid.WalkSpeed = Config.Demon.ChaseSpeed * 0.92
+						humanoid:MoveTo(root.Position + (dir * 5.0 + rightVec * (strafeSign * 6.5)))
+					end
+					task.wait(0.24)
 				else
 					humanoid.WalkSpeed = Config.Demon.ChaseSpeed
 					local path = PathfindingService:CreatePath({
@@ -612,7 +815,7 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder)
 					else
 						humanoid:MoveTo(targetRoot.Position)
 					end
-					task.wait(0.32)
+					task.wait(0.30)
 				end
 			else
 				humanoid.WalkSpeed = Config.Demon.WalkSpeed
@@ -721,6 +924,84 @@ function EnemyService.SpawnInteriorDemons()
 		runDemonAI(demon, pos, container)
 	end
 	print(string.format("[EnemyService] Horda interior activa: %d Penitentes (Raycast sobre L1_Floor, incl. 2 Guardianes del Altar).", #specs))
+end
+
+-- Zona independiente "Catacombs": 8 Penitentes de las Catacumbas (+40% HP, +25% daño, 2x monedas, leash 35 studs)
+function EnemyService.SpawnCatacombsDemons()
+	local catChamber = Workspace:FindFirstChild("CatacombsChamber")
+	local spawnsFolder = catChamber and catChamber:FindFirstChild("CatacombsEnemySpawns")
+	if not catChamber or not spawnsFolder then
+		return
+	end
+
+	local oldCat = Workspace:FindFirstChild("CatacombsEnemies")
+	if oldCat then
+		oldCat:Destroy()
+	end
+	local container = Instance.new("Folder")
+	container.Name = "CatacombsEnemies"
+	container.Parent = Workspace
+
+	local catHP = math.round(Config.Demon.MaxHealth * 1.40)
+	local catDmg = math.round(Config.Demon.AttackDamage * 1.25)
+	local catCoins = Config.Demon.CoinReward * 2
+
+	local spawned = 0
+	for _, marker in ipairs(spawnsFolder:GetChildren()) do
+		if marker:IsA("BasePart") then
+			local pos = marker.Position
+			local buildOpts = {
+				DisplayName = "Aya Huma de las Catacumbas",
+				MaxHealth = catHP,
+				CoinReward = catCoins,
+				SkipGroundRaycast = true,
+				TemplateName = "AyaHuma",
+			}
+			local aiOpts: DemonAIOpts = {
+				AttackDamage = catDmg,
+				LeashRadius = 35,
+				ZoneName = "Catacombs",
+				RespawnOpts = buildOpts,
+			}
+			local demon = buildDemonFromTemplate(pos, container, buildOpts)
+			runDemonAI(demon, pos, container, aiOpts)
+			spawned += 1
+		end
+	end
+
+	print(string.format("[EnemyService] Zona Catacombs activa: %d Penitentes de las Catacumbas (HP=%d, Dmg=%d, Coins=%d, Leash=35).", spawned, catHP, catDmg, catCoins))
+end
+
+-- Hook listo para conectar al Jefe Gigante de las Catacumbas sobre Workspace.CatacombsChamber.BossSpawnPoint
+function EnemyService.SpawnCatacombsBoss(bossTemplateName: string?): Model?
+	local catChamber = Workspace:FindFirstChild("CatacombsChamber")
+	local bossMarker = catChamber and catChamber:FindFirstChild("BossSpawnPoint") :: BasePart?
+	if not bossMarker then
+		warn("[EnemyService] No se encontró Workspace.CatacombsChamber.BossSpawnPoint. Ejecuta SetupCatacombs primero.")
+		return nil
+	end
+
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local enemies = assets and assets:FindFirstChild("Enemies")
+	local template = enemies and enemies:FindFirstChild(bossTemplateName or "CatacombsBoss")
+	if not template or not template:IsA("Model") then
+		print("[EnemyService] BossSpawnPoint listo en " .. tostring(bossMarker.Position) .. " — esperando importar modelo del Jefe en ReplicatedStorage.Assets.Enemies.")
+		return nil
+	end
+
+	local oldBoss = Workspace:FindFirstChild("CatacombsBossInstance")
+	if oldBoss then
+		oldBoss:Destroy()
+	end
+	local boss = template:Clone()
+	boss.Name = "CatacombsBossInstance"
+	boss:SetAttribute("IsEnemy", true)
+	boss:SetAttribute("IsBoss", true)
+	boss:SetAttribute("EnemyZone", "CatacombsBoss")
+	boss:PivotTo(bossMarker.CFrame)
+	boss.Parent = Workspace
+	print("[EnemyService] Jefe de las Catacumbas spawneado en BossSpawnPoint.")
+	return boss
 end
 
 return EnemyService

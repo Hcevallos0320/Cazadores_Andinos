@@ -38,9 +38,21 @@ titleLbl.TextTransparency = 1
 titleLbl.Text = ""
 titleLbl.Parent = gui
 
-local function setInteriorAtmosphere(inside: boolean)
+local function setInteriorAtmosphere(inside: boolean, zone: string?)
 	local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
-	if inside then
+	if inside and zone == "Catacombs" then
+		-- Atmósfera subterránea densa y tétrica pero 100% legible (velas + luz cian del Trono)
+		Lighting.Brightness = 0.65
+		Lighting.Ambient = Color3.fromRGB(34, 38, 48)
+		Lighting.OutdoorAmbient = Color3.fromRGB(38, 44, 58)
+		Lighting.ExposureCompensation = 0.20
+		if atmo then
+			atmo.Density = 0.50
+			atmo.Offset = 0.12
+			atmo.Color = Color3.fromRGB(24, 30, 42)
+			atmo.Decay = Color3.fromRGB(12, 15, 24)
+		end
+	elseif inside then
 		-- Penumbra gótica con niebla densa que hace resaltar las velas del piso y los vitrales
 		Lighting.Brightness = 0.75
 		Lighting.Ambient = Color3.fromRGB(36, 38, 52)
@@ -70,10 +82,10 @@ end
 
 -- Al reaparecer en el Paseo Comercial, asegurar atmósfera exterior restaurada
 player.CharacterAdded:Connect(function()
-	setInteriorAtmosphere(false)
+	setInteriorAtmosphere(false, nil)
 end)
 
-transitionRemote.OnClientEvent:Connect(function(payload: { Entering: boolean, Title: string? })
+transitionRemote.OnClientEvent:Connect(function(payload: { Entering: boolean, Title: string?, Zone: string? })
 	if type(payload) ~= "table" then
 		return
 	end
@@ -84,7 +96,7 @@ transitionRemote.OnClientEvent:Connect(function(payload: { Entering: boolean, Ti
 	}):Play()
 
 	task.delay(0.45, function()
-		setInteriorAtmosphere(payload.Entering == true)
+		setInteriorAtmosphere(payload.Entering == true, payload.Zone)
 
 		-- 2. Abrir vista (0.55s)
 		TweenService:Create(blackFade, TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {

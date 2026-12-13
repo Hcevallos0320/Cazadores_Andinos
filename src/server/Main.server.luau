@@ -12,6 +12,12 @@ local EnemyService = require(script.Parent:WaitForChild("EnemyService"))
 local BasilicaPortalService = require(script.Parent:WaitForChild("Services"):WaitForChild("BasilicaPortalService"))
 local LightingSetup = require(script.Parent:WaitForChild("Services"):WaitForChild("LightingSetup"))
 local VendorService = require(script.Parent:WaitForChild("Services"):WaitForChild("VendorService"))
+local BossService = require(script.Parent:WaitForChild("Services"):WaitForChild("BossService"))
+local VolcanoService = require(script.Parent:WaitForChild("Services"):WaitForChild("VolcanoService"))
+local ProgressionService = require(script.Parent:WaitForChild("Services"):WaitForChild("ProgressionService"))
+local MiniBossService = require(script.Parent:WaitForChild("Services"):WaitForChild("MiniBossService"))
+local EliteEnemyService = require(script.Parent:WaitForChild("Services"):WaitForChild("EliteEnemyService"))
+local QuestService = require(script.Parent:WaitForChild("Services"):WaitForChild("QuestService"))
 
 print("=== [Cazadores Andinos] Iniciando Escena Base Blindada ===")
 
@@ -43,14 +49,22 @@ CombatService.SetOnEnemyDamaged(function(player: Player, enemyModel: Model)
 end)
 safeRun("CombatService.Init", CombatService.Init)
 
--- 6. Spawnear 4 Penitentes en Zona 2 (Plaza) + 8 Penitentes en Interior de la Basílica + Portal
+-- 6. Spawnear 4 Penitentes en Zona 2 (Plaza) + 8 en Interior de la Basílica + 8 en Catacumbas + Portales
 safeRun("EnemyService.SpawnPlazaDemons", EnemyService.SpawnPlazaDemons)
 safeRun("EnemyService.SpawnInteriorDemons", EnemyService.SpawnInteriorDemons)
+safeRun("EnemyService.SpawnCatacombsDemons", EnemyService.SpawnCatacombsDemons)
+safeRun("BossService.Init", BossService.Init)
+safeRun("VolcanoService.Init", VolcanoService.Init)
+safeRun("ProgressionService.Init", ProgressionService.Init)
+safeRun("MiniBossService.Init", MiniBossService.Init)
+safeRun("EliteEnemyService.Init", EliteEnemyService.Init)
+safeRun("QuestService.Init", QuestService.Init)
 safeRun("BasilicaPortalService.Init", BasilicaPortalService.Init)
 
 -- 6. Ciclo de jugadores
 local function onPlayerAdded(player: Player)
 	GameLoop.InitPlayer(player)
+	ProgressionService.InitPlayer(player)
 
 	player.CharacterAdded:Connect(function()
 		task.wait(0.15)
@@ -72,6 +86,7 @@ end
 Players.PlayerRemoving:Connect(function(player: Player)
 	CombatService.CleanupPlayer(player)
 	GameLoop.CleanupPlayer(player)
+	ProgressionService.CleanupPlayer(player)
 end)
 
 print("=== [Cazadores Andinos] Escena Base operativa: Basílica + Faroles + 3 Penitentes ===")

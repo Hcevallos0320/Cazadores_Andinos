@@ -42,18 +42,18 @@ Config.Sword = {
 	KnockbackSpeed = 38,
 }
 
--- Parámetros del Demonio Élite (El Penitente del Abismo)
+-- Parámetros del Enemigo (Aya Huma)
 Config.Demon = {
-	DisplayName = "El Penitente del Abismo",
-	MaxHealth = 180,
-	WalkSpeed = 13,
-	ChaseSpeed = 16,
-	AggroRange = 52,
-	AttackRange = 9.5,
-	AttackDamage = 18,
+	DisplayName = "Aya Huma",
+	MaxHealth = 210,
+	WalkSpeed = 14,
+	ChaseSpeed = 17.5,
+	AggroRange = 54,
+	AttackRange = 10.0,
+	AttackDamage = 20,
 	TelegraphDuration = 0.45,
-	AttackCooldown = 1.85,
-	CoinReward = 50,
+	AttackCooldown = 1.45,
+	CoinReward = 55,
 	RespawnDelay = 16,
 
 	-- Límite Sur de la Zona 2 (Gran Plaza de la Basílica). Más allá de Z = 74 comienza la Zona 1 (Paseo Comercial Seguro).
