@@ -395,4 +395,17 @@ function GameLoop.GetStats(player: Player): PlayerStats
 	return playerStats[player] or { Coins = 0, Kills = 0 }
 end
 
+function GameLoop.ApplySavedStats(player: Player, coins: number, kills: number)
+	local safeCoins = math.max(0, math.floor(coins))
+	local safeKills = math.max(0, math.floor(kills))
+	playerStats[player] = {
+		Coins = safeCoins,
+		Kills = safeKills,
+	}
+	Remotes.Get("HUDUpdate"):FireClient(player, {
+		Coins = safeCoins,
+		Kills = safeKills,
+	})
+end
+
 return GameLoop

@@ -57,8 +57,10 @@ local function xpRequired(level: number): number
 	return math.floor(100 * (level ^ 1.35) + 0.5)
 end
 
-local function computeMaxHP(prog: PlayerProg): number
-	return 100 + prog.Stats.Vitality * 20
+local function computeMaxHP(player: Player, prog: PlayerProg): number
+	local shieldBonus = player:GetAttribute("ShieldMaxHPBonus")
+	local bonus = if type(shieldBonus) == "number" and shieldBonus > 0 then shieldBonus else 0
+	return 100 + prog.Stats.Vitality * 20 + bonus
 end
 
 local function computeMaxStamina(prog: PlayerProg): number
@@ -111,7 +113,7 @@ local function applyCharacterStats(player: Player, prog: PlayerProg, fullHeal: b
 	if not hum then
 		return
 	end
-	local newMax = computeMaxHP(prog)
+	local newMax = computeMaxHP(player, prog)
 	local delta = newMax - hum.MaxHealth
 	hum.MaxHealth = newMax
 	if fullHeal then
@@ -201,6 +203,86 @@ end
 
 function ProgressionService.CleanupPlayer(player: Player)
 	dataByPlayer[player] = nil
+end
+
+function ProgressionService.RefreshCharacterStats(player: Player, fullHeal: boolean)
+	local prog = dataByPlayer[player]
+	if not prog then
+		return
+	end
+	prog.MaxStamina = computeMaxStamina(prog)
+	prog.Stamina = math.min(prog.Stamina, prog.MaxStamina)
+	applyCharacterStats(player, prog, fullHeal)
+	syncToClient(player, prog)
+end
+
+export type SavedProgressionData = {
+	Level: number,
+	XP: number,
+	StatPoints: number,
+	Stats: {
+		Vitality: number,
+		Stamina: number,
+		Defense: number,
+		SkillPower: number,
+	},
+	Skills: {
+		Q: number,
+		E: number,
+		R: number,
+	},
+}
+
+function ProgressionService.ExportData(player: Player): SavedProgressionData?
+	local prog = dataByPlayer[player]
+	if not prog then
+		return nil
+	end
+	return {
+		Level = prog.Level,
+		XP = prog.XP,
+		StatPoints = prog.StatPoints,
+		Stats = {
+			Vitality = prog.Stats.Vitality,
+			Stamina = prog.Stats.Stamina,
+			Defense = prog.Stats.Defense,
+			SkillPower = prog.Stats.SkillPower,
+		},
+		Skills = {
+			Q = prog.Skills.Q,
+			E = prog.Skills.E,
+			R = prog.Skills.R,
+		},
+	}
+end
+
+function ProgressionService.ApplySavedData(player: Player, saved: SavedProgressionData)
+	local prog = dataByPlayer[player]
+	if not prog then
+		ProgressionService.InitPlayer(player)
+		prog = dataByPlayer[player]
+	end
+	if not prog then
+		return
+	end
+	prog.Level = math.max(1, math.floor(saved.Level or 1))
+	prog.XP = math.max(0, math.floor(saved.XP or 0))
+	prog.StatPoints = math.max(0, math.floor(saved.StatPoints or 0))
+	if saved.Stats then
+		prog.Stats.Vitality = math.max(0, math.floor(saved.Stats.Vitality or 0))
+		prog.Stats.Stamina = math.max(0, math.floor(saved.Stats.Stamina or 0))
+		prog.Stats.Defense = math.max(0, math.floor(saved.Stats.Defense or 0))
+		prog.Stats.SkillPower = math.max(0, math.floor(saved.Stats.SkillPower or 0))
+	end
+	if saved.Skills then
+		prog.Skills.Q = math.clamp(math.floor(saved.Skills.Q or 0), 0, 5)
+		prog.Skills.E = math.clamp(math.floor(saved.Skills.E or 0), 0, 5)
+		prog.Skills.R = math.clamp(math.floor(saved.Skills.R or 0), 0, 5)
+	end
+	prog.MaxStamina = computeMaxStamina(prog)
+	prog.Stamina = prog.MaxStamina
+	applyCharacterStats(player, prog, true)
+	syncToClient(player, prog)
 end
 
 function ProgressionService.GetDefenseReduction(player: Player): number

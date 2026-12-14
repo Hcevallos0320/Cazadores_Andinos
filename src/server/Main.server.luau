@@ -18,6 +18,8 @@ local ProgressionService = require(script.Parent:WaitForChild("Services"):WaitFo
 local MiniBossService = require(script.Parent:WaitForChild("Services"):WaitForChild("MiniBossService"))
 local EliteEnemyService = require(script.Parent:WaitForChild("Services"):WaitForChild("EliteEnemyService"))
 local QuestService = require(script.Parent:WaitForChild("Services"):WaitForChild("QuestService"))
+local PlayerDataService = require(script.Parent:WaitForChild("Services"):WaitForChild("PlayerDataService"))
+local IncaGuardianService = require(script.Parent:WaitForChild("Services"):WaitForChild("IncaGuardianService"))
 
 print("=== [Cazadores Andinos] Iniciando Escena Base Blindada ===")
 
@@ -58,13 +60,16 @@ safeRun("VolcanoService.Init", VolcanoService.Init)
 safeRun("ProgressionService.Init", ProgressionService.Init)
 safeRun("MiniBossService.Init", MiniBossService.Init)
 safeRun("EliteEnemyService.Init", EliteEnemyService.Init)
+safeRun("IncaGuardianService.Init", IncaGuardianService.Init)
 safeRun("QuestService.Init", QuestService.Init)
+safeRun("PlayerDataService.Init", PlayerDataService.Init)
 safeRun("BasilicaPortalService.Init", BasilicaPortalService.Init)
 
 -- 6. Ciclo de jugadores
 local function onPlayerAdded(player: Player)
 	GameLoop.InitPlayer(player)
 	ProgressionService.InitPlayer(player)
+	task.spawn(PlayerDataService.LoadPlayer, player)
 
 	player.CharacterAdded:Connect(function()
 		task.wait(0.15)
@@ -84,9 +89,11 @@ for _, p in ipairs(Players:GetPlayers()) do
 end
 
 Players.PlayerRemoving:Connect(function(player: Player)
+	PlayerDataService.SaveAndUnload(player)
 	CombatService.CleanupPlayer(player)
 	GameLoop.CleanupPlayer(player)
 	ProgressionService.CleanupPlayer(player)
+	QuestService.CleanupPlayer(player)
 end)
 
 print("=== [Cazadores Andinos] Escena Base operativa: Basílica + Faroles + 3 Penitentes ===")

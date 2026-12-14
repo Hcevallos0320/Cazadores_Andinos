@@ -231,6 +231,38 @@ local function bindMissingStone()
 	end)
 end
 
+function QuestService.ExportData(player: Player): { [string]: string }
+	local out: { [string]: string } = {}
+	local map = playerQuests[player]
+	if map then
+		for questId, st in pairs(map) do
+			out[questId] = st
+		end
+	end
+	return out
+end
+
+function QuestService.ApplySavedData(player: Player, savedQuests: { [string]: string }?)
+	if type(savedQuests) ~= "table" then
+		return
+	end
+	local map: { [string]: QuestState } = {}
+	for questId, rawState in pairs(savedQuests) do
+		if type(questId) == "string"
+			and (rawState == "NotStarted" or rawState == "Active" or rawState == "ReadyToTurnIn" or rawState == "Completed")
+		then
+			local validState = rawState :: QuestState
+			map[questId] = validState
+			player:SetAttribute("Quest_" .. questId, validState)
+		end
+	end
+	playerQuests[player] = map
+end
+
+function QuestService.CleanupPlayer(player: Player)
+	playerQuests[player] = nil
+end
+
 function QuestService.Init()
 	task.defer(function()
 		spawnCantunaInPlaza()
@@ -255,10 +287,6 @@ function QuestService.Init()
 			end
 			cantunaHead.CFrame = cantunaHead.CFrame:Lerp(targetCF, 0.12)
 		end)
-	end)
-
-	Players.PlayerRemoving:Connect(function(player: Player)
-		playerQuests[player] = nil
 	end)
 
 	print("[QuestService] Cantuña y Misión Críptica 'La Piedra que Faltó' activos.")

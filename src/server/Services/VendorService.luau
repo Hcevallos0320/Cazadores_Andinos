@@ -318,10 +318,7 @@ local function handlePurchase(player: Player, rawItemId: unknown)
 		local curBonus = player:GetAttribute("ShieldMaxHPBonus")
 		local totalBonus = (type(curBonus) == "number" and curBonus or 0) + bonus
 		player:SetAttribute("ShieldMaxHPBonus", totalBonus)
-		if hum then
-			hum.MaxHealth = 100 + totalBonus
-			hum.Health = math.min(hum.MaxHealth, hum.Health + bonus)
-		end
+		ProgressionService.RefreshCharacterStats(player, false)
 		if char then
 			emitPotionBurst(char, Color3.fromRGB(220, 185, 95), Color3.fromRGB(120, 240, 150))
 		end
@@ -560,18 +557,6 @@ function VendorService.Init()
 				end
 			end)
 		end
-	end)
-
-	-- Reaplicar bono de vida máxima al respawnear si compró escudos
-	Players.PlayerAdded:Connect(function(player: Player)
-		player.CharacterAdded:Connect(function(char: Model)
-			local hum = char:WaitForChild("Humanoid") :: Humanoid
-			local bonus = player:GetAttribute("ShieldMaxHPBonus")
-			if type(bonus) == "number" and bonus > 0 then
-				hum.MaxHealth = 100 + bonus
-				hum.Health = hum.MaxHealth
-			end
-		end)
 	end)
 
 	Remotes.Get("VendorPurchase").OnServerEvent:Connect(function(player: Player, itemId: unknown)
