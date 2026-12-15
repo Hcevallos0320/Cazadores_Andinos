@@ -20,6 +20,7 @@ local EliteEnemyService = require(script.Parent:WaitForChild("Services"):WaitFor
 local QuestService = require(script.Parent:WaitForChild("Services"):WaitForChild("QuestService"))
 local PlayerDataService = require(script.Parent:WaitForChild("Services"):WaitForChild("PlayerDataService"))
 local IncaGuardianService = require(script.Parent:WaitForChild("Services"):WaitForChild("IncaGuardianService"))
+local DoorDialogueService = require(script.Parent:WaitForChild("Services"):WaitForChild("DoorDialogueService"))
 
 print("=== [Cazadores Andinos] Iniciando Escena Base Blindada ===")
 
@@ -55,6 +56,7 @@ safeRun("CombatService.Init", CombatService.Init)
 safeRun("EnemyService.SpawnPlazaDemons", EnemyService.SpawnPlazaDemons)
 safeRun("EnemyService.SpawnInteriorDemons", EnemyService.SpawnInteriorDemons)
 safeRun("EnemyService.SpawnCatacombsDemons", EnemyService.SpawnCatacombsDemons)
+safeRun("EnemyService.SpawnCityDemons", EnemyService.SpawnCityDemons)
 safeRun("BossService.Init", BossService.Init)
 safeRun("VolcanoService.Init", VolcanoService.Init)
 safeRun("ProgressionService.Init", ProgressionService.Init)
@@ -62,6 +64,7 @@ safeRun("MiniBossService.Init", MiniBossService.Init)
 safeRun("EliteEnemyService.Init", EliteEnemyService.Init)
 safeRun("IncaGuardianService.Init", IncaGuardianService.Init)
 safeRun("QuestService.Init", QuestService.Init)
+safeRun("DoorDialogueService.Init", DoorDialogueService.Init)
 safeRun("PlayerDataService.Init", PlayerDataService.Init)
 safeRun("BasilicaPortalService.Init", BasilicaPortalService.Init)
 

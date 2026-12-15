@@ -1,7 +1,9 @@
 --!strict
--- VendorService.luau — Detecta NPCs en Workspace.Vendors (VendorType = "Potions" | "Weapons" | "Shields"),
--- agrega ProximityPrompt, animación procedural de respiración, catálogo conectado a monedas y pociones consumibles.
+-- VendorService.luau — Detecta globalmente mercaderes vía CollectionService
+-- (Tags: PotionVendor, WeaponVendor, ShieldVendor) y Workspace.Vendors,
+-- agrega ProximityPrompt, animación procedural de respiración y catálogo conectado a monedas/pociones.
 
+local CollectionService = game:GetService("CollectionService")
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -153,21 +155,52 @@ local function resolveBasePart(inst: Instance?): BasePart?
 	return inst:FindFirstChildWhichIsA("BasePart", true)
 end
 
+local TAG_TO_TYPE: { [string]: string } = {
+	PotionVendor = "Potions",
+	WeaponVendor = "Weapons",
+	ShieldVendor = "Shields",
+}
+
+local TYPE_TO_TAG: { [string]: string } = {
+	Potions = "PotionVendor",
+	Weapons = "WeaponVendor",
+	Shields = "ShieldVendor",
+}
+
 local function inferVendorType(model: Model): string?
+	-- 1. Prioridad: Tags globales de CollectionService
+	for tag, vType in pairs(TAG_TO_TYPE) do
+		if CollectionService:HasTag(model, tag) then
+			model:SetAttribute("VendorType", vType)
+			return vType
+		end
+	end
+	-- 2. Atributo VendorType explícito
 	local attr = model:GetAttribute("VendorType")
 	if type(attr) == "string" and CATALOG[attr] then
+		local tag = TYPE_TO_TAG[attr]
+		if tag and not CollectionService:HasTag(model, tag) then
+			CollectionService:AddTag(model, tag)
+		end
 		return attr
 	end
+	-- 3. Inferencia por nombre
 	local lower = string.lower(model.Name)
-	if string.find(lower, "potion", 1, true) or string.find(lower, "botica", 1, true) then
-		model:SetAttribute("VendorType", "Potions")
-		return "Potions"
-	elseif string.find(lower, "weapon", 1, true) or string.find(lower, "forja", 1, true) or string.find(lower, "arma", 1, true) then
-		model:SetAttribute("VendorType", "Weapons")
-		return "Weapons"
-	elseif string.find(lower, "shield", 1, true) or string.find(lower, "armor", 1, true) or string.find(lower, "escudo", 1, true) then
-		model:SetAttribute("VendorType", "Shields")
-		return "Shields"
+	local inferred: string? = nil
+	if string.find(lower, "potion", 1, true) or string.find(lower, "botica", 1, true) or string.find(lower, "chaman", 1, true) then
+		inferred = "Potions"
+	elseif string.find(lower, "weapon", 1, true) or string.find(lower, "forja", 1, true) or string.find(lower, "arma", 1, true) or string.find(lower, "espadachin", 1, true) then
+		inferred = "Weapons"
+	elseif string.find(lower, "shield", 1, true) or string.find(lower, "armor", 1, true) or string.find(lower, "escudo", 1, true) or string.find(lower, "monja", 1, true) then
+		inferred = "Shields"
+	end
+	if inferred then
+		model:SetAttribute("VendorType", inferred)
+		local tag = TYPE_TO_TAG[inferred]
+		if tag and not CollectionService:HasTag(model, tag) then
+			CollectionService:AddTag(model, tag)
+		end
+		return inferred
 	end
 	return nil
 end
@@ -535,6 +568,32 @@ local function registerVendorModel(model: Model)
 end
 
 function VendorService.Init()
+	local function tryRegister(inst: Instance)
+		if inst:IsA("Model") and inst:IsDescendantOf(Workspace) then
+			registerVendorModel(inst)
+		end
+	end
+
+	-- 1. Registro global por CollectionService (funciona en Inicio, Plaza Redonda y futuras iglesias/zonas)
+	for tag in pairs(TAG_TO_TYPE) do
+		for _, inst in ipairs(CollectionService:GetTagged(tag)) do
+			tryRegister(inst)
+		end
+		CollectionService:GetInstanceAddedSignal(tag):Connect(function(inst: Instance)
+			task.defer(function()
+				if inst.Parent then
+					tryRegister(inst)
+				end
+			end)
+		end)
+		CollectionService:GetInstanceRemovedSignal(tag):Connect(function(inst: Instance)
+			if inst:IsA("Model") then
+				registeredVendors[inst] = nil
+			end
+		end)
+	end
+
+	-- 2. Respaldo para carpetas de vendedores existentes (Workspace.Vendors y ColonialRoundPlaza.PlazaVendors)
 	local vendorsFolder = Workspace:FindFirstChild("Vendors")
 	if not vendorsFolder then
 		local f = Instance.new("Folder")
@@ -542,22 +601,24 @@ function VendorService.Init()
 		f.Parent = Workspace
 		vendorsFolder = f
 	end
-
 	for _, child in ipairs(vendorsFolder:GetChildren()) do
-		if child:IsA("Model") then
-			registerVendorModel(child)
+		tryRegister(child)
+	end
+	vendorsFolder.ChildAdded:Connect(function(child: Instance)
+		task.defer(function()
+			if child.Parent then
+				tryRegister(child)
+			end
+		end)
+	end)
+
+	local plaza = Workspace:FindFirstChild("ColonialRoundPlaza")
+	local plazaVendors = plaza and plaza:FindFirstChild("PlazaVendors")
+	if plazaVendors then
+		for _, child in ipairs(plazaVendors:GetChildren()) do
+			tryRegister(child)
 		end
 	end
-
-	vendorsFolder.ChildAdded:Connect(function(child: Instance)
-		if child:IsA("Model") then
-			task.defer(function()
-				if child.Parent then
-					registerVendorModel(child)
-				end
-			end)
-		end
-	end)
 
 	Remotes.Get("VendorPurchase").OnServerEvent:Connect(function(player: Player, itemId: unknown)
 		handlePurchase(player, itemId)

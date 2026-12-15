@@ -26,6 +26,7 @@ local REMOTE_NAMES = {
 	"QuestDialog",
 	"QuestAction",
 	"DamaTapadaKillCinematic",
+	"DoorDialogue",
 }
 
 local Remotes = {}

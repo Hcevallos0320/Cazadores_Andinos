@@ -10,6 +10,7 @@ local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local ProceduralAnimator = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ProceduralAnimator"))
 local CombatService = require(script.Parent.Parent:WaitForChild("CombatService"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
@@ -64,7 +65,7 @@ local function findNearestPlayer(origin: Vector3, maxRange: number): (Player?, B
 		local ch = plr.Character
 		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
 		local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if hum and r and hum.Health > 0 then
+		if hum and r and hum.Health > 0 and not Config.IsInSafeZone(r.Position) then
 			local d = (r.Position - origin).Magnitude
 			if d < bestD then
 				bestD = d
@@ -752,6 +753,24 @@ function EliteEnemyService.Init()
 			if pts[1] then spawnExecutioner(pts[1], container) end
 			if pts[2] then spawnNecromancer(pts[2], container) end
 			if pts[3] then spawnDamaTapada(pts[3], container) end
+		end
+
+		-- 3. Centro Histórico (calles y callejones de combate): El Chuzalongo, Bella Aurora y La Dama Tapada
+		local ch = Workspace:FindFirstChild("CentroHistorico")
+		local citySpawns = ch and ch:FindFirstChild("CityEnemySpawns")
+		if citySpawns then
+			for _, marker in ipairs(citySpawns:GetChildren()) do
+				if marker:IsA("BasePart") then
+					local eType = marker:GetAttribute("EnemyType")
+					if eType == "ElChuzalongo" then
+						spawnExecutioner(marker.Position, container)
+					elseif eType == "BellaAurora" then
+						spawnNecromancer(marker.Position, container)
+					elseif eType == "LaDamaTapada" then
+						spawnDamaTapada(marker.Position, container)
+					end
+				end
+			end
 		end
 
 		print("[EliteEnemyService] El Chuzalongo, Bella Aurora y La Dama Tapada activos.")

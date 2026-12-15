@@ -466,8 +466,8 @@ local function findNearestPlayer(pos: Vector3, maxDist: number): (Player?, BaseP
 		if char then
 			local hum = char:FindFirstChildOfClass("Humanoid")
 			local r = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-			-- Zona 1 (Paseo Comercial Seguro, Z > CombatZoneMaxZ): los demonios ignoran al jugador
-			if hum and r and hum.Health > 0 and r.Position.Z <= maxCombatZ then
+			-- Zonas Seguras (Paseo Comercial y Plaza Colonial Redonda): los demonios ignoran al jugador
+			if hum and r and hum.Health > 0 and not Config.IsInSafeZone(r.Position) then
 				local d = (r.Position - pos).Magnitude
 				if d < bestDist then
 					bestDist = d
@@ -580,7 +580,7 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 					task.wait(0.6)
 					continue
 				end
-			elseif zoneName == "Plaza" and root.Position.Z > (maxCombatZ - 2.0) then
+			elseif zoneName == "Plaza" and (root.Position.Z > (maxCombatZ - 2.0) or Config.IsInSafeZone(root.Position)) then
 				humanoid.WalkSpeed = Config.Demon.WalkSpeed
 				humanoid:MoveTo(homePos)
 				task.wait(0.6)
@@ -970,6 +970,48 @@ function EnemyService.SpawnCatacombsDemons()
 	end
 
 	print(string.format("[EnemyService] Zona Catacombs activa: %d Penitentes de las Catacumbas (HP=%d, Dmg=%d, Coins=%d, Leash=35).", spawned, catHP, catDmg, catCoins))
+end
+
+-- Zona Centro Histórico (3 cuadras de combate entre la Basílica y la Gran Plaza Redonda)
+function EnemyService.SpawnCityDemons()
+	local ch = Workspace:FindFirstChild("CentroHistorico")
+	local spawnsFolder = ch and ch:FindFirstChild("CityEnemySpawns")
+	if not ch or not spawnsFolder then
+		return
+	end
+
+	local oldCity = Workspace:FindFirstChild("CentroHistoricoEnemies")
+	if oldCity then
+		oldCity:Destroy()
+	end
+	local container = Instance.new("Folder")
+	container.Name = "CentroHistoricoEnemies"
+	container.Parent = Workspace
+
+	local spawned = 0
+	for _, marker in ipairs(spawnsFolder:GetChildren()) do
+		if marker:IsA("BasePart") and marker:GetAttribute("EnemyType") == "AyaHuma" then
+			local pos = marker.Position
+			local buildOpts = {
+				DisplayName = "Aya Huma del Centro Histórico",
+				MaxHealth = math.round(Config.Demon.MaxHealth * 1.15),
+				CoinReward = math.round(Config.Demon.CoinReward * 1.25),
+				SkipGroundRaycast = false,
+				TemplateName = "AyaHuma",
+			}
+			local aiOpts: DemonAIOpts = {
+				AttackDamage = math.round(Config.Demon.AttackDamage * 1.10),
+				LeashRadius = 56,
+				ZoneName = "CentroHistorico",
+				RespawnOpts = buildOpts,
+			}
+			local demon = buildDemonFromTemplate(pos, container, buildOpts)
+			runDemonAI(demon, pos, container, aiOpts)
+			spawned += 1
+		end
+	end
+
+	print(string.format("[EnemyService] Centro Histórico activo: %d Aya Huma patrullando las 3 cuadras de combate.", spawned))
 end
 
 -- Hook listo para conectar al Jefe Gigante de las Catacumbas sobre Workspace.CatacombsChamber.BossSpawnPoint

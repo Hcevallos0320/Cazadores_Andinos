@@ -15,8 +15,8 @@ Config.World = {
 		{ Pos = Vector3.new(16, 0, -16), YawDeg = 135 },
 		{ Pos = Vector3.new(-16, 0, 16), YawDeg = -45 },
 		{ Pos = Vector3.new(16, 0, 16), YawDeg = -135 },
-		{ Pos = Vector3.new(-24, 0, -48), YawDeg = 0 },
-		{ Pos = Vector3.new(24, 0, -48), YawDeg = 180 },
+		{ Pos = Vector3.new(-65, 0, -40), YawDeg = 0 },
+		{ Pos = Vector3.new(65, 0, -40), YawDeg = 180 },
 		{ Pos = Vector3.new(-24, 0, 52), YawDeg = 0 },
 		{ Pos = Vector3.new(24, 0, 52), YawDeg = 180 },
 	},
@@ -67,5 +67,29 @@ Config.Demon = {
 		Vector3.new(18, 0, -34),
 	},
 }
+
+-- Zonas Seguras exteriores (SOLO Paseo Comercial inicial + Gran Plaza Colonial Redonda; las 3 cuadras intermedias son Zona de Combate)
+Config.SafeZones = {
+	ColonialPlazaCenter = Vector3.new(-665, 0, 20),
+	ColonialPlazaRadius = 160,
+}
+
+function Config.IsInSafeZone(pos: Vector3): boolean
+	-- Interiores (Basílica en X~3000, Catacumbas en X~6000) nunca son Zona Segura
+	if pos.X > 500 or pos.Y > 80 then
+		return false
+	end
+	-- 1. Paseo Comercial Seguro (frente al SpawnLocation)
+	if pos.Z > (Config.Demon.CombatZoneMaxZ or 74.0) and pos.X > -125 and pos.X < 125 then
+		return true
+	end
+	-- 2. Gran Plaza Colonial Redonda (solo el círculo de la plaza en (-665, 20), radio 160 studs)
+	local dx = pos.X - Config.SafeZones.ColonialPlazaCenter.X
+	local dz = pos.Z - Config.SafeZones.ColonialPlazaCenter.Z
+	if (dx * dx + dz * dz) <= (Config.SafeZones.ColonialPlazaRadius * Config.SafeZones.ColonialPlazaRadius) then
+		return true
+	end
+	return false
+end
 
 return table.freeze(Config)
