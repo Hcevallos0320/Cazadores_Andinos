@@ -11,6 +11,7 @@ local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+local ProceduralWeaponAnimator = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("ProceduralWeaponAnimator"))
 
 local EnemyVFXController = {}
 local initialized = false
@@ -92,14 +93,22 @@ function EnemyVFXController.AttachSwingTrail(part: BasePart?, theme: string?, du
 	end
 end
 
--- 2. Destello de anticipación (Telegraphing): PointLight breve + partículas convergentes
+-- 2. Destello de anticipación (Telegraphing): PointLight breve + partículas convergentes + sonido de advertencia
 function EnemyVFXController.PlayTelegraphFlash(pos: Vector3, theme: string?)
 	local pal = getPalette(theme)
-	local node = makeAnchor(pos, 0.65)
+	local node = makeAnchor(pos, 0.75)
+
+	local warnSfx = Instance.new("Sound")
+	warnSfx.SoundId = "rbxassetid://12222030"
+	warnSfx.Volume = 0.55
+	warnSfx.PlaybackSpeed = 1.65
+	warnSfx.RollOffMaxDistance = 48
+	warnSfx.Parent = node
+	warnSfx:Play()
 
 	local pl = Instance.new("PointLight")
 	pl.Color = pal.Primary
-	pl.Brightness = 4.2
+	pl.Brightness = 4.6
 	pl.Range = 22
 	pl.Shadows = false
 	pl.Parent = node
@@ -107,14 +116,33 @@ function EnemyVFXController.PlayTelegraphFlash(pos: Vector3, theme: string?)
 
 	local pe = Instance.new("ParticleEmitter")
 	pe.Color = ColorSequence.new(pal.Primary, Color3.fromRGB(255, 250, 220))
-	pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.9), NumberSequenceKeypoint.new(1, 0) })
-	pe.Lifetime = NumberRange.new(0.22, 0.38)
+	pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.0), NumberSequenceKeypoint.new(1, 0) })
+	pe.Lifetime = NumberRange.new(0.24, 0.42)
 	pe.Speed = NumberRange.new(8, 16)
 	pe.SpreadAngle = Vector2.new(180, 180)
 	pe.LightEmission = 1.0
 	pe.Rate = 0
 	pe.Parent = node
-	pe:Emit(14)
+	pe:Emit(16)
+end
+
+-- 2B. Arco de Corte 3D de NPC (SlashVFX oscuro/rojo en el instante real del golpe)
+function EnemyVFXController.PlaySlashArc(originCF: CFrame, style: string?, theme: string?, scale: number?)
+	local pal = getPalette(theme)
+	local safeStyle: ProceduralWeaponAnimator.SlashStyle = "HorizontalRL"
+	if style == "HorizontalLR" or style == "DiagonalUp" or style == "ThrustCone" or style == "VerticalSlam" then
+		safeStyle = style
+	end
+	ProceduralWeaponAnimator.SpawnSlashVFX(originCF, safeStyle, pal.Primary, pal.Secondary, scale or 1.25)
+
+	local node = makeAnchor(originCF.Position, 0.7)
+	local whoosh = Instance.new("Sound")
+	whoosh.SoundId = "rbxassetid://12222216"
+	whoosh.Volume = 0.6
+	whoosh.PlaybackSpeed = 0.78
+	whoosh.RollOffMaxDistance = 48
+	whoosh.Parent = node
+	whoosh:Play()
 end
 
 -- 3. Onda de impacto en el suelo (anillo expansivo + partículas de rocas/polvo)
@@ -208,6 +236,8 @@ function EnemyVFXController.Init()
 		local theme = payload.Theme
 		if kind == "SwingTrail" and payload.Part and typeof(payload.Part) == "Instance" and payload.Part:IsA("BasePart") then
 			EnemyVFXController.AttachSwingTrail(payload.Part, theme, tonumber(payload.Duration))
+		elseif kind == "SlashArc" and typeof(payload.CFrame) == "CFrame" then
+			EnemyVFXController.PlaySlashArc(payload.CFrame, payload.Style, theme, tonumber(payload.Scale))
 		elseif kind == "Telegraph" and typeof(payload.Position) == "Vector3" then
 			EnemyVFXController.PlayTelegraphFlash(payload.Position, theme)
 		elseif kind == "GroundWave" and typeof(payload.Position) == "Vector3" then

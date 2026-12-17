@@ -27,6 +27,10 @@ local REMOTE_NAMES = {
 	"QuestAction",
 	"DamaTapadaKillCinematic",
 	"DoorDialogue",
+	"InventoryUpdate",
+	"EquipItem",
+	"WeaponSwing",
+	"ZoneBanner",
 }
 
 local Remotes = {}

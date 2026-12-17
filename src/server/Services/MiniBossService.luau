@@ -233,10 +233,11 @@ local function castAbyssWhip(mb: MiniBossRig)
 		local stun = activeMiniBoss.Model:GetAttribute("StunUntil")
 		if type(stun) == "number" and os.clock() < stun then return end
 
-		-- Estela carmesí gruesa en Tail_3 + onda de polvo/chispas rojas en el suelo
+		-- Estela carmesí gruesa en Tail_3 + Arco de Corte 3D + onda de polvo/chispas rojas en el suelo
 		if mb.TailTip then
 			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SwingTrail", Part = mb.TailTip, Theme = "MiniBoss", Duration = 0.45 })
 		end
+		Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SlashArc", CFrame = mb.Root.CFrame, Style = "HorizontalRL", Theme = "MiniBoss", Scale = 1.9 })
 		Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "GroundWave", Position = origin + fwd * 4, Radius = 18, Theme = "MiniBoss" })
 
 		for _, plr in ipairs(Players:GetPlayers()) do
@@ -436,6 +437,22 @@ local function spawnMiniBoss()
 				if r and (r.Position - rig.HomeCF.Position).Magnitude <= LEASH_RADIUS then
 					GameLoop.AddCoins(plr, COIN_REWARD)
 					ProgressionService.AddXP(plr, XP_REWARD)
+					local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
+					local getFn = api and api:FindFirstChild("GetData")
+					local saveFn = api and api:FindFirstChild("ForceSave")
+					if getFn and getFn:IsA("BindableFunction") then
+						local data = getFn:Invoke(plr)
+						if type(data) == "table" and type(data.Materials) == "table" then
+							data.Materials.NucleoTunda = (tonumber(data.Materials.NucleoTunda) or 0) + 1
+						end
+					end
+					if saveFn and saveFn:IsA("BindableFunction") then
+						task.spawn(function() saveFn:Invoke(plr) end)
+					end
+					Remotes.Get("VendorNotify"):FireClient(plr, {
+						Text = "¡La Tunda derrotada! +1 Núcleo de La Tunda | +" .. tostring(XP_REWARD) .. " XP",
+						Success = true,
+					})
 				end
 			end
 

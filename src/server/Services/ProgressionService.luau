@@ -59,8 +59,10 @@ end
 
 local function computeMaxHP(player: Player, prog: PlayerProg): number
 	local shieldBonus = player:GetAttribute("ShieldMaxHPBonus")
-	local bonus = if type(shieldBonus) == "number" and shieldBonus > 0 then shieldBonus else 0
-	return 100 + prog.Stats.Vitality * 20 + bonus
+	local sBonus = if type(shieldBonus) == "number" and shieldBonus > 0 then shieldBonus else 0
+	local armorBonus = player:GetAttribute("ArmorMaxHPBonus")
+	local aBonus = if type(armorBonus) == "number" and armorBonus > 0 then armorBonus else 0
+	return 100 + prog.Stats.Vitality * 20 + sBonus + aBonus
 end
 
 local function computeMaxStamina(prog: PlayerProg): number
@@ -287,10 +289,10 @@ end
 
 function ProgressionService.GetDefenseReduction(player: Player): number
 	local prog = dataByPlayer[player]
-	if not prog then
-		return 0
-	end
-	return math.min(0.55, prog.Stats.Defense * 0.025)
+	local statDef = if prog then prog.Stats.Defense * 0.025 else 0
+	local armorDefAttr = player:GetAttribute("ArmorDefenseBonus")
+	local armorDef = if type(armorDefAttr) == "number" and armorDefAttr > 0 then armorDefAttr else 0
+	return math.min(0.65, statDef + armorDef)
 end
 
 function ProgressionService.ConsumeStamina(player: Player, amount: number): boolean
@@ -305,6 +307,15 @@ function ProgressionService.ConsumeStamina(player: Player, amount: number): bool
 	prog.LastStaminaSpend = os.clock()
 	player:SetAttribute("Stamina", math.floor(prog.Stamina))
 	return true
+end
+
+function ProgressionService.RestoreStaminaFraction(player: Player, fraction: number)
+	local prog = dataByPlayer[player]
+	if not prog or fraction <= 0 then
+		return
+	end
+	prog.Stamina = math.min(prog.MaxStamina, prog.Stamina + prog.MaxStamina * fraction)
+	player:SetAttribute("Stamina", math.floor(prog.Stamina))
 end
 
 function ProgressionService.AddXP(player: Player, amount: number)
@@ -325,6 +336,21 @@ function ProgressionService.AddXP(player: Player, amount: number)
 	if leveledUp then
 		applyCharacterStats(player, prog, true)
 		playLevelUpFX(player)
+	end
+	-- Mantener SessionData y leaderstats.Level sincronizados con DataStoreManager
+	local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
+	local getFn = api and api:FindFirstChild("GetData")
+	local syncFn = api and api:FindFirstChild("SyncUI")
+	if getFn and getFn:IsA("BindableFunction") then
+		local data = getFn:Invoke(player)
+		if type(data) == "table" then
+			data.Level = prog.Level
+			data.XP = prog.XP
+			data.StatPoints = prog.StatPoints
+		end
+	end
+	if syncFn and syncFn:IsA("BindableFunction") then
+		syncFn:Invoke(player)
 	end
 	syncToClient(player, prog, { LeveledUp = leveledUp, XPGain = amount })
 end

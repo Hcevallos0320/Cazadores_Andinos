@@ -1,16 +1,22 @@
 --!strict
--- CombatService.luau — HunterSword, combo 3 golpes, i-frames de Dodge, Bloqueo/Parry con Riposte automático,
--- y Modo Celestial a los 20 golpes sin recibir daño (x1.5 daño + aura dorado-celeste).
+-- CombatService.luau — Motor definitivo de combate para las 10 Armas Oficiales de Cazadores Andinos:
+--   - Carga 3D desde ReplicatedStorage.Assets.Weapons.<WeaponId> con pintado anti-gris (PartStyles), TrailStart/TrailEnd y VFX idle
+--   - Subestadísticas Souls/Bloodborne: Crítico, Sangrado (0..100 + Bloodborne VFX + Tumi Stamina), Postura/GuardBreak (Stun 1.5s),
+--     HyperArmor (+15% Def al atacar), Daño a Jefes, Cono Amplio, Quemadura DoT, Robo de Vida, Ceniza del Pacto (-10% Def), Perforación
+--   - Modo Celestial Exclusivo de 12 Combos (San Miguel "Ira del Arcángel" y Virgen Apocalíptica "Ascensión Apocalíptica"):
+--     0/12 (decay 5s) -> 12s activo (alas 3D + halo + proyectil de fuego / pilar estelar AoE) -> 15s cooldown.
 
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local ProceduralAnimator = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ProceduralAnimator"))
+local WeaponConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponConfig"))
 local ProgressionService = require(script.Parent:WaitForChild("Services"):WaitForChild("ProgressionService"))
 
 type PlayerCombatState = {
@@ -18,21 +24,41 @@ type PlayerCombatState = {
 	BlockStartTime: number,
 	DodgeIframeEnd: number,
 	LastDodgeTime: number,
+	HyperArmorEnd: number,
+	HyperArmorDef: number,
 	ComboCount: number,
 	LastHitTime: number,
 	CelestialActive: boolean,
+	CelestialEndTime: number,
+	CelestialCooldownEnd: number,
+	CelestialType: ("ArchangelFire" | "ApocalypticStar")?,
+	CelestialModeName: string?,
+	CelestialSwingHits: number,
+}
+
+type EnemyStatus = {
+	Bleed: number,
+	LastBleedHit: number,
+	Poise: number,
+	LastPoiseHit: number,
+	BurnDPS: number,
+	BurnEndTime: number,
+	BurnNextTick: number,
+	BurnSource: Player?,
+	AshDebuffEnd: number,
 }
 
 local CombatService = {}
 local lastAttackTime: { [Player]: number } = {}
 local states: { [Player]: PlayerCombatState } = {}
+local enemyStatuses: { [Model]: EnemyStatus } = {}
+local celestialSpinners: { [Player]: { Halo: BasePart, Torso: BasePart } } = {}
 local onEnemyDamagedCallback: ((Player, Model, number, boolean) -> ())? = nil
 
 local PARRY_WINDOW = 0.28
-local DODGE_IFRAMES = 0.28
+local DODGE_IFRAMES = 0.35
 local DODGE_COOLDOWN = 1.05
-local COMBO_DECAY_SEC = 8.0
-local CELESTIAL_THRESHOLD = 20
+local STATUS_DECAY_SEC = 8.0
 
 local function getState(player: Player): PlayerCombatState
 	local st = states[player]
@@ -42,20 +68,51 @@ local function getState(player: Player): PlayerCombatState
 			BlockStartTime = 0,
 			DodgeIframeEnd = 0,
 			LastDodgeTime = 0,
+			HyperArmorEnd = 0,
+			HyperArmorDef = 0,
 			ComboCount = 0,
 			LastHitTime = 0,
 			CelestialActive = false,
+			CelestialEndTime = 0,
+			CelestialCooldownEnd = 0,
+			CelestialType = nil,
+			CelestialModeName = nil,
+			CelestialSwingHits = 0,
 		}
 		states[player] = st
 	end
 	return st
 end
 
+local function getEnemyStatus(model: Model): EnemyStatus
+	local es = enemyStatuses[model]
+	if not es then
+		es = {
+			Bleed = 0,
+			LastBleedHit = 0,
+			Poise = 0,
+			LastPoiseHit = 0,
+			BurnDPS = 0,
+			BurnEndTime = 0,
+			BurnNextTick = 0,
+			BurnSource = nil,
+			AshDebuffEnd = 0,
+		}
+		enemyStatuses[model] = es
+	end
+	return es
+end
+
+local function getEquippedWeaponDef(player: Player): WeaponConfig.WeaponDef
+	local wId = player:GetAttribute("EquippedWeapon")
+	return WeaponConfig.Get(if type(wId) == "string" then wId else "EstoqueColonial")
+end
+
 function CombatService.SetOnEnemyDamaged(cb: (Player, Model, number, boolean) -> ())
 	onEnemyDamagedCallback = cb
 end
 
-local function createImpactBurst(position: Vector3, colorA: Color3, colorB: Color3, count: number)
+local function createImpactBurst(position: Vector3, colorA: Color3, colorB: Color3, count: number, sizeScale: number?)
 	local fxPart = Instance.new("Part")
 	fxPart.Name = "SlashImpactFX"
 	fxPart.Size = Vector3.new(0.4, 0.4, 0.4)
@@ -66,24 +123,292 @@ local function createImpactBurst(position: Vector3, colorA: Color3, colorB: Colo
 	fxPart.Transparency = 1
 	fxPart.Parent = Workspace
 
+	local sc = sizeScale or 1.0
 	local emitter = Instance.new("ParticleEmitter")
 	emitter.Color = ColorSequence.new(colorA, colorB)
 	emitter.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.55),
+		NumberSequenceKeypoint.new(0, 0.55 * sc),
 		NumberSequenceKeypoint.new(1, 0),
 	})
-	emitter.Lifetime = NumberRange.new(0.18, 0.36)
-	emitter.Speed = NumberRange.new(12, 24)
+	emitter.Lifetime = NumberRange.new(0.18, 0.38)
+	emitter.Speed = NumberRange.new(12 * sc, 24 * sc)
 	emitter.SpreadAngle = Vector2.new(180, 180)
 	emitter.Rate = 0
-	emitter.LightEmission = 0.9
+	emitter.LightEmission = 0.85
 	emitter.Parent = fxPart
 	emitter:Emit(count)
 
-	Debris:AddItem(fxPart, 0.55)
+	Debris:AddItem(fxPart, 0.6)
 end
 
-local function setCelestialVisuals(player: Player, enabled: boolean)
+local function createShockwaveRing(position: Vector3, color: Color3, radius: number)
+	local ring = Instance.new("Part")
+	ring.Name = "CombatShockwave"
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Size = Vector3.new(0.35, 2.5, 2.5)
+	ring.CFrame = CFrame.new(position - Vector3.new(0, 2.2, 0)) * CFrame.Angles(0, 0, math.rad(90))
+	ring.Color = color
+	ring.Material = Enum.Material.Neon
+	ring.Transparency = 0.25
+	ring.Anchored = true
+	ring.CanCollide = false
+	ring.CanQuery = false
+	ring.Parent = Workspace
+
+	TweenService:Create(ring, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(0.15, radius * 2, radius * 2),
+		Transparency = 1,
+	}):Play()
+	Debris:AddItem(ring, 0.52)
+end
+
+-- Aplica regla anti-gris estricta a cada MeshPart/BasePart del arma según WeaponConfig.PartStyles
+local function styleWeaponParts(weaponModel: Instance, wDef: WeaponConfig.WeaponDef)
+	local defaultStyle = wDef.PartStyles.Blade or { Color = Color3.fromRGB(205, 210, 220), Material = Enum.Material.Metal }
+	local parts: { BasePart } = {}
+	if weaponModel:IsA("BasePart") then
+		table.insert(parts, weaponModel)
+	end
+	for _, d in ipairs(weaponModel:GetDescendants()) do
+		if d:IsA("BasePart") then
+			table.insert(parts, d)
+		end
+	end
+
+	for _, p in ipairs(parts) do
+		for _, child in ipairs(p:GetChildren()) do
+			if child:IsA("SurfaceAppearance") then
+				child:Destroy()
+			end
+		end
+		if p:IsA("MeshPart") then
+			(p :: MeshPart).TextureID = ""
+		end
+
+		local matched: WeaponConfig.PartStyle? = wDef.PartStyles[p.Name]
+		if not matched then
+			local low = string.lower(p.Name)
+			for key, style in pairs(wDef.PartStyles) do
+				if string.find(low, string.lower(key), 1, true) then
+					matched = style
+					break
+				end
+			end
+		end
+
+		local finalStyle = matched or defaultStyle
+		p.Color = finalStyle.Color
+		p.Material = finalStyle.Material
+	end
+end
+
+-- Agrega partículas idle y PointLight para armas volcánicas o celestiales
+local function attachWeaponIdleVFX(handle: BasePart, wDef: WeaponConfig.WeaponDef)
+	local vfxType = wDef.IdleVFX
+	if not vfxType or vfxType == "None" then
+		return
+	end
+
+	local att = Instance.new("Attachment")
+	att.Name = "IdleVFXAnchor"
+	att.Position = Vector3.new(0, 0, -math.min(3.2, wDef.ScaleStuds * 0.52))
+	att.Parent = handle
+
+	if vfxType == "LavaEmbers" then
+		local em = Instance.new("ParticleEmitter")
+		em.Name = "LavaEmbers"
+		em.Color = ColorSequence.new(Color3.fromRGB(255, 105, 25), Color3.fromRGB(40, 28, 28))
+		em.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.25), NumberSequenceKeypoint.new(1, 0) })
+		em.Lifetime = NumberRange.new(0.45, 0.9)
+		em.Rate = 16
+		em.Speed = NumberRange.new(1.5, 4.0)
+		em.SpreadAngle = Vector2.new(35, 35)
+		em.LightEmission = 0.85
+		em.Parent = att
+
+		local pl = Instance.new("PointLight")
+		pl.Color = Color3.fromRGB(255, 88, 22)
+		pl.Brightness = 1.6
+		pl.Range = 11
+		pl.Shadows = false
+		pl.Parent = att
+	elseif vfxType == "GoldenFlames" then
+		local em = Instance.new("ParticleEmitter")
+		em.Name = "GoldenFlames"
+		em.Color = ColorSequence.new(Color3.fromRGB(255, 232, 115), Color3.fromRGB(255, 118, 22))
+		em.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.38), NumberSequenceKeypoint.new(1, 0) })
+		em.Lifetime = NumberRange.new(0.35, 0.72)
+		em.Rate = 26
+		em.Speed = NumberRange.new(2.0, 5.5)
+		em.SpreadAngle = Vector2.new(32, 32)
+		em.LightEmission = 1
+		em.Parent = att
+
+		local pl = Instance.new("PointLight")
+		pl.Color = Color3.fromRGB(255, 198, 72)
+		pl.Brightness = 2.2
+		pl.Range = 14
+		pl.Shadows = false
+		pl.Parent = att
+	elseif vfxType == "StarDust" then
+		local em = Instance.new("ParticleEmitter")
+		em.Name = "StarDust"
+		em.Color = ColorSequence.new(Color3.fromRGB(140, 228, 255), Color3.fromRGB(255, 240, 175))
+		em.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.26), NumberSequenceKeypoint.new(1, 0) })
+		em.Lifetime = NumberRange.new(0.5, 1.0)
+		em.Rate = 24
+		em.Speed = NumberRange.new(1.2, 3.8)
+		em.SpreadAngle = Vector2.new(180, 180)
+		em.LightEmission = 1
+		em.Parent = att
+
+		local pl = Instance.new("PointLight")
+		pl.Color = Color3.fromRGB(150, 226, 255)
+		pl.Brightness = 2.0
+		pl.Range = 15
+		pl.Shadows = false
+		pl.Parent = att
+	end
+end
+
+-- ============================================================================
+-- VISUALES 3D DE MODO CELESTIAL (ALAS + HALO EN LA ESPALDA DEL JUGADOR)
+-- ============================================================================
+local function clearCelestialBackRig(player: Player)
+	celestialSpinners[player] = nil
+	local char = player.Character
+	if char then
+		local old = char:FindFirstChild("CelestialBackRig")
+		if old then
+			old:Destroy()
+		end
+	end
+end
+
+local function attachCelestialBackRig(player: Player, celestialType: "ArchangelFire" | "ApocalypticStar")
+	clearCelestialBackRig(player)
+	local char = player.Character
+	local torso = char and (char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")) :: BasePart?
+	if not char or not torso then
+		return
+	end
+
+	local rig = Instance.new("Model")
+	rig.Name = "CelestialBackRig"
+
+	local isFire = (celestialType == "ArchangelFire")
+	local colPrimary = if isFire then Color3.fromRGB(255, 205, 65) else Color3.fromRGB(130, 225, 255)
+	local colSecondary = if isFire then Color3.fromRGB(255, 96, 22) else Color3.fromRGB(255, 232, 140)
+
+	local function addWeldedPart(name: string, size: Vector3, relCF: CFrame, col: Color3, mat: Enum.Material, transparency: number, shape: Enum.PartType?): BasePart
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Size = size
+		p.Color = col
+		p.Material = mat
+		p.Transparency = transparency
+		p.CanCollide = false
+		p.CanQuery = false
+		p.Massless = true
+		p.Anchored = false
+		if shape then
+			p.Shape = shape
+		end
+		p.CFrame = torso.CFrame * relCF
+		p.Parent = rig
+
+		local w = Instance.new("WeldConstraint")
+		w.Part0 = torso
+		w.Part1 = p
+		w.Parent = p
+		return p
+	end
+
+	-- 2 Alas celestiales estilizadas (5 plumas luminosas por lado)
+	for _, side in ipairs({ -1, 1 }) do
+		for i = 1, 5 do
+			local len = 4.6 - (i - 1) * 0.62
+			local spreadX = side * (1.55 + (i - 1) * 0.45)
+			local heightY = 1.65 - (i - 1) * 0.62
+			local rotZ = side * math.rad(-26 - (i - 1) * 14)
+			local rotY = side * math.rad(22)
+			local col = if (i % 2 == 1) then colPrimary else colSecondary
+			addWeldedPart(
+				string.format("Wing_%d_%d", side, i),
+				Vector3.new(len, 0.34, 0.14),
+				CFrame.new(spreadX, heightY, 1.05) * CFrame.Angles(0, rotY, rotZ),
+				col,
+				Enum.Material.Neon,
+				0.22,
+				nil
+			)
+		end
+	end
+
+	-- Halo celestial (anillo ardiente o estrella giratoria trasera)
+	local haloCenter = addWeldedPart(
+		"CelestialHalo",
+		Vector3.new(0.2, 4.4, 4.4),
+		CFrame.new(0, 1.4, 1.45) * CFrame.Angles(0, math.rad(90), 0),
+		colPrimary,
+		Enum.Material.Neon,
+		0.35,
+		Enum.PartType.Cylinder
+	)
+
+	-- Partículas del aura celestial
+	local aura = Instance.new("ParticleEmitter")
+	aura.Color = ColorSequence.new(colPrimary, colSecondary)
+	aura.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(1, 0) })
+	aura.Lifetime = NumberRange.new(0.4, 0.85)
+	aura.Rate = 34
+	aura.Speed = NumberRange.new(2, 6)
+	aura.SpreadAngle = Vector2.new(180, 180)
+	aura.LightEmission = 1
+	aura.Parent = haloCenter
+
+	local pl = Instance.new("PointLight")
+	pl.Color = colPrimary
+	pl.Brightness = 3.2
+	pl.Range = 22
+	pl.Shadows = false
+	pl.Parent = haloCenter
+
+	rig.Parent = char
+
+	if not isFire then
+		-- Para Virgen Apocalíptica: añade rayos estelares al halo trasero
+		for k = 0, 5 do
+			local ang = k * math.rad(60)
+			addWeldedPart(
+				"StarRay_" .. tostring(k),
+				Vector3.new(0.18, 5.4, 0.18),
+				CFrame.new(0, 1.4, 1.52) * CFrame.Angles(0, 0, ang),
+				colSecondary,
+				Enum.Material.Neon,
+				0.18,
+				nil
+			)
+		end
+	else
+		-- Para San Miguel: halo ardiente bajo los pies
+		addWeldedPart(
+			"FloorFireHalo",
+			Vector3.new(0.15, 7.2, 7.2),
+			CFrame.new(0, -2.55, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			colSecondary,
+			Enum.Material.Neon,
+			0.45,
+			Enum.PartType.Cylinder
+		)
+	end
+
+	-- Explosión de luz al activar Modo Celestial
+	createShockwaveRing(torso.Position, colPrimary, 13)
+	createImpactBurst(torso.Position, colPrimary, colSecondary, 36, 1.5)
+end
+
+local function setToolCelestialVisuals(player: Player, enabled: boolean, celestialType: ("ArchangelFire" | "ApocalypticStar")?)
 	local char = player.Character
 	local backpack = player:FindFirstChildOfClass("Backpack")
 	local tool: Instance? = (char and char:FindFirstChild(Config.Sword.ToolName))
@@ -92,94 +417,269 @@ local function setCelestialVisuals(player: Player, enabled: boolean)
 		return
 	end
 
-	local handle = tool:FindFirstChild("Handle") :: BasePart?
 	local oldHL = tool:FindFirstChild("CelestialHighlight")
-	local oldPL = handle and handle:FindFirstChild("CelestialLight")
-	local oldSparks = handle and handle:FindFirstChild("CelestialSparks")
-
 	if not enabled then
 		if oldHL then
 			oldHL:Destroy()
 		end
-		if oldPL then
-			oldPL:Destroy()
-		end
-		if oldSparks then
-			oldSparks:Destroy()
-		end
 		return
 	end
 
+	local isFire = (celestialType ~= "ApocalypticStar")
 	if not oldHL then
 		local hl = Instance.new("Highlight")
 		hl.Name = "CelestialHighlight"
-		hl.FillColor = Color3.fromRGB(255, 225, 115)
-		hl.OutlineColor = Color3.fromRGB(130, 225, 255)
-		hl.FillTransparency = 0.35
+		hl.FillColor = if isFire then Color3.fromRGB(255, 210, 70) else Color3.fromRGB(130, 225, 255)
+		hl.OutlineColor = if isFire then Color3.fromRGB(255, 110, 25) else Color3.fromRGB(255, 240, 175)
+		hl.FillTransparency = 0.42
 		hl.OutlineTransparency = 0
 		hl.Adornee = tool
 		hl.Parent = tool
 	end
-	if handle and not oldPL then
-		local pl = Instance.new("PointLight")
-		pl.Name = "CelestialLight"
-		pl.Color = Color3.fromRGB(255, 220, 120)
-		pl.Brightness = 2.2
-		pl.Range = 18
-		pl.Shadows = false
-		pl.Parent = handle
-	end
-	if handle and not oldSparks then
-		local em = Instance.new("ParticleEmitter")
-		em.Name = "CelestialSparks"
-		em.Color = ColorSequence.new(Color3.fromRGB(255, 235, 130), Color3.fromRGB(135, 225, 255))
-		em.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.28), NumberSequenceKeypoint.new(1, 0) })
-		em.Lifetime = NumberRange.new(0.4, 0.8)
-		em.Rate = 22
-		em.Speed = NumberRange.new(2, 5)
-		em.SpreadAngle = Vector2.new(180, 180)
-		em.LightEmission = 1
-		em.Parent = handle
-	end
 end
 
-function CombatService.AddComboHit(player: Player, amount: number)
-	local st = getState(player)
-	local wasCelestial = st.CelestialActive
-	st.ComboCount += amount
-	st.LastHitTime = os.clock()
-
-	local justActivated = false
-	if st.ComboCount >= CELESTIAL_THRESHOLD and not wasCelestial then
-		st.CelestialActive = true
-		justActivated = true
-		setCelestialVisuals(player, true)
-	end
-
+local function broadcastComboState(player: Player, st: PlayerCombatState, justActivated: boolean)
+	local wDef = getEquippedWeaponDef(player)
+	local now = os.clock()
 	Remotes.Get("ComboUpdate"):FireClient(player, {
 		Combo = st.ComboCount,
+		MaxCombo = WeaponConfig.CELESTIAL_12.RequiredHits,
+		Show12Counter = wDef.HasCelestial12 == true,
 		Celestial = st.CelestialActive,
+		CelestialModeName = st.CelestialModeName or wDef.CelestialModeName or "MODO CELESTIAL",
+		CelestialType = st.CelestialType or wDef.CelestialType,
+		CelestialRemaining = if st.CelestialActive then math.max(0, st.CelestialEndTime - now) else 0,
+		CooldownRemaining = math.max(0, st.CelestialCooldownEnd - now),
 		JustActivated = justActivated,
 	})
 end
 
+function CombatService.DeactivateCelestial(player: Player, applyCooldown: boolean)
+	local st = getState(player)
+	if not st.CelestialActive then
+		return
+	end
+	st.CelestialActive = false
+	st.CelestialEndTime = 0
+	st.CelestialSwingHits = 0
+	st.ComboCount = 0
+	if applyCooldown then
+		st.CelestialCooldownEnd = os.clock() + WeaponConfig.CELESTIAL_12.CooldownSeconds
+	end
+	player:SetAttribute("CelestialActive", false)
+	player:SetAttribute("CelestialType", "")
+	clearCelestialBackRig(player)
+	setToolCelestialVisuals(player, false, nil)
+	broadcastComboState(player, st, false)
+end
+
+function CombatService.AddComboHit(player: Player, amount: number)
+	local st = getState(player)
+	local wDef = getEquippedWeaponDef(player)
+	local now = os.clock()
+	st.LastHitTime = now
+
+	local justActivated = false
+	if wDef.HasCelestial12 then
+		if st.CelestialActive then
+			st.ComboCount = WeaponConfig.CELESTIAL_12.RequiredHits
+		elseif now >= st.CelestialCooldownEnd then
+			st.ComboCount = math.min(WeaponConfig.CELESTIAL_12.RequiredHits, st.ComboCount + amount)
+			if st.ComboCount >= WeaponConfig.CELESTIAL_12.RequiredHits then
+				st.CelestialActive = true
+				st.CelestialEndTime = now + WeaponConfig.CELESTIAL_12.DurationSeconds
+				st.CelestialType = wDef.CelestialType or "ArchangelFire"
+				st.CelestialModeName = wDef.CelestialModeName or "MODO CELESTIAL"
+				st.CelestialSwingHits = 0
+				justActivated = true
+				player:SetAttribute("CelestialActive", true)
+				player:SetAttribute("CelestialType", st.CelestialType :: string)
+				attachCelestialBackRig(player, st.CelestialType :: ("ArchangelFire" | "ApocalypticStar"))
+				setToolCelestialVisuals(player, true, st.CelestialType)
+			end
+		end
+	else
+		st.ComboCount += amount
+	end
+
+	broadcastComboState(player, st, justActivated)
+end
+
 function CombatService.ResetCombo(player: Player)
 	local st = getState(player)
-	if st.ComboCount == 0 and not st.CelestialActive then
+	if st.CelestialActive then
+		return -- Durante los 12s de Modo Celestial el jugador conserva su transformación
+	end
+	if st.ComboCount == 0 then
 		return
 	end
 	st.ComboCount = 0
-	st.CelestialActive = false
-	setCelestialVisuals(player, false)
-	Remotes.Get("ComboUpdate"):FireClient(player, {
-		Combo = 0,
-		Celestial = false,
-		JustActivated = false,
-	})
+	broadcastComboState(player, st, false)
 end
 
--- Resuelve un golpe entrante de un demonio: i-frames de Dodge, Parry Perfecto + Riposte, Bloqueo 70% o daño completo.
--- Devuelve true si el jugador murió con este golpe.
+-- ============================================================================
+-- PODERES DE MODO CELESTIAL: PROYECTIL DE FUEGO (SAN MIGUEL) Y PILAR ESTELAR (VIRGEN)
+-- ============================================================================
+local function fireArchangelFireSlash(player: Player, root: BasePart, wDef: WeaponConfig.WeaponDef, baseDamage: number)
+	local char = player.Character
+	if not char then
+		return
+	end
+	local forward = root.CFrame.LookVector
+	local startPos = root.Position + forward * 3.0 + Vector3.new(0, 0.8, 0)
+
+	local wave = Instance.new("Part")
+	wave.Name = "ArchangelFireSlash"
+	wave.Size = Vector3.new(7.5, 1.4, 1.2)
+	wave.CFrame = CFrame.lookAt(startPos, startPos + forward)
+	wave.Color = Color3.fromRGB(255, 195, 55)
+	wave.Material = Enum.Material.Neon
+	wave.Transparency = 0.15
+	wave.Anchored = true
+	wave.CanCollide = false
+	wave.CanQuery = false
+	wave.Parent = Workspace
+
+	local pl = Instance.new("PointLight")
+	pl.Color = Color3.fromRGB(255, 165, 35)
+	pl.Brightness = 3
+	pl.Range = 18
+	pl.Shadows = false
+	pl.Parent = wave
+
+	local em = Instance.new("ParticleEmitter")
+	em.Color = ColorSequence.new(Color3.fromRGB(255, 225, 95), Color3.fromRGB(255, 78, 18))
+	em.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.9), NumberSequenceKeypoint.new(1, 0) })
+	em.Lifetime = NumberRange.new(0.22, 0.45)
+	em.Rate = 55
+	em.Speed = NumberRange.new(4, 10)
+	em.LightEmission = 1
+	em.Parent = wave
+
+	local hitSet: { [Model]: boolean } = {}
+	local projDmg = math.max(12, math.floor(baseDamage * 0.65 + 0.5))
+	local feedbackRemote = Remotes.Get("CombatFeedback")
+
+	task.spawn(function()
+		local speed = 64
+		local traveled = 0
+		local maxDist = 36
+		local lastT = os.clock()
+		while wave.Parent and traveled < maxDist do
+			local now = os.clock()
+			local dt = math.min(0.05, now - lastT)
+			lastT = now
+			local step = speed * dt
+			traveled += step
+			wave.CFrame = wave.CFrame + forward * step
+
+			local params = OverlapParams.new()
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			params.FilterDescendantsInstances = { char, wave }
+			local parts = Workspace:GetPartBoundsInBox(wave.CFrame, Vector3.new(8.5, 4.5, 3.0), params)
+			for _, p in ipairs(parts) do
+				local m = p:FindFirstAncestorOfClass("Model")
+				if m and m:GetAttribute("IsEnemy") == true and m:GetAttribute("Invulnerable") ~= true and not hitSet[m] then
+					local eh = m:FindFirstChildOfClass("Humanoid")
+					local er = m:FindFirstChild("HumanoidRootPart") :: BasePart?
+					if eh and er and eh.Health > 0 then
+						hitSet[m] = true
+						eh:TakeDamage(projDmg)
+						createImpactBurst(er.Position + Vector3.new(0, 2, 0), Color3.fromRGB(255, 220, 85), Color3.fromRGB(255, 90, 20), 18, 1.2)
+						feedbackRemote:FireClient(player, {
+							Position = er.Position + Vector3.new(0, 3.2, 0),
+							Damage = projDmg,
+							IsCrit = true,
+							Label = string.format("🔥 IRA -%d!", projDmg),
+							WeaponId = wDef.Id,
+						})
+						if onEnemyDamagedCallback then
+							onEnemyDamagedCallback(player, m, projDmg, true)
+						end
+					end
+				end
+			end
+			RunService.Heartbeat:Wait()
+		end
+		if wave.Parent then
+			wave:Destroy()
+		end
+	end)
+end
+
+local function summonApocalypticLightPillar(player: Player, centerPos: Vector3, wDef: WeaponConfig.WeaponDef, baseDamage: number)
+	local char = player.Character
+	if not char then
+		return
+	end
+	local radius = 13.0
+
+	local pillar = Instance.new("Part")
+	pillar.Name = "ApocalypticLightPillar"
+	pillar.Shape = Enum.PartType.Cylinder
+	pillar.Size = Vector3.new(44, radius * 1.15, radius * 1.15)
+	pillar.CFrame = CFrame.new(centerPos + Vector3.new(0, 20, 0)) * CFrame.Angles(0, 0, math.rad(90))
+	pillar.Color = Color3.fromRGB(145, 232, 255)
+	pillar.Material = Enum.Material.Neon
+	pillar.Transparency = 0.22
+	pillar.Anchored = true
+	pillar.CanCollide = false
+	pillar.CanQuery = false
+	pillar.Parent = Workspace
+
+	local pl = Instance.new("PointLight")
+	pl.Color = Color3.fromRGB(155, 230, 255)
+	pl.Brightness = 4.5
+	pl.Range = 28
+	pl.Shadows = false
+	pl.Parent = pillar
+
+	createShockwaveRing(centerPos, Color3.fromRGB(145, 230, 255), radius)
+	createImpactBurst(centerPos + Vector3.new(0, 2, 0), Color3.fromRGB(150, 232, 255), Color3.fromRGB(255, 238, 165), 34, 1.6)
+
+	TweenService:Create(pillar, TweenInfo.new(0.65, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(44, radius * 2.1, radius * 2.1),
+		Transparency = 1,
+	}):Play()
+	Debris:AddItem(pillar, 0.72)
+
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { char }
+	local parts = Workspace:GetPartBoundsInRadius(centerPos, radius, params)
+	local hitSet: { [Model]: boolean } = {}
+	local pillarDmg = math.max(18, math.floor(baseDamage * 0.90 + 0.5))
+	local feedbackRemote = Remotes.Get("CombatFeedback")
+
+	for _, p in ipairs(parts) do
+		local m = p:FindFirstAncestorOfClass("Model")
+		if m and m:GetAttribute("IsEnemy") == true and m:GetAttribute("Invulnerable") ~= true and not hitSet[m] then
+			local eh = m:FindFirstChildOfClass("Humanoid")
+			local er = m:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if eh and er and eh.Health > 0 then
+				hitSet[m] = true
+				eh:TakeDamage(pillarDmg)
+				local away = (er.Position - centerPos) * Vector3.new(1, 0, 1)
+				away = if away.Magnitude > 0.05 then away.Unit else Vector3.new(0, 0, 1)
+				er.AssemblyLinearVelocity = away * 38 + Vector3.new(0, 16, 0)
+				feedbackRemote:FireClient(player, {
+					Position = er.Position + Vector3.new(0, 3.6, 0),
+					Damage = pillarDmg,
+					IsCrit = true,
+					Label = string.format("✦ PILAR -%d!", pillarDmg),
+					WeaponId = wDef.Id,
+				})
+				if onEnemyDamagedCallback then
+					onEnemyDamagedCallback(player, m, pillarDmg, true)
+				end
+			end
+		end
+	end
+end
+
+-- ============================================================================
+-- RESOLUCIÓN DE GOLPE ENTRANTE (I-FRAMES, PARRY, HYPERARMOR, BLOQUEO, DEFENSA)
+-- ============================================================================
 function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model, rawDamage: number): boolean
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -202,16 +702,17 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		return false
 	end
 
-	-- 2. Bloqueo Perfecto / Parry (ventana de 0.28s) -> 0% daño + Aturde 1.4s con postura abierta + Riposte (1.4x) + 2 Combo
+	-- 2. Bloqueo Perfecto / Parry (ventana de 0.28s) -> 0% daño + Aturde 1.4s + Riposte + 2 Combo
 	if st.IsBlocking and (now - st.BlockStartTime) <= PARRY_WINDOW then
 		demonModel:SetAttribute("StunUntil", now + 1.4)
 		ProceduralAnimator.TriggerParryStun(demonModel, 1.4)
 		local demonHum = demonModel:FindFirstChildOfClass("Humanoid")
 		local demonRoot = demonModel:FindFirstChild("HumanoidRootPart") :: BasePart?
 
-		local riposteDmg = math.floor(Config.Sword.Damage * 1.4 + 0.5)
+		local wDef = getEquippedWeaponDef(player)
+		local riposteDmg = math.floor(wDef.Damage * 1.45 + 0.5)
 		if st.CelestialActive then
-			riposteDmg = math.floor(riposteDmg * 1.5 + 0.5)
+			riposteDmg = math.floor(riposteDmg * 1.25 + 0.5)
 		end
 
 		if demonHum and demonRoot and demonHum.Health > 0 then
@@ -220,7 +721,6 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 			pushDir = if pushDir.Magnitude > 0.01 then pushDir.Unit else root.CFrame.LookVector
 			demonRoot.AssemblyLinearVelocity = pushDir * (Config.Sword.KnockbackSpeed * 1.35) + Vector3.new(0, 12, 0)
 
-			-- Destello dorado de aturdimiento en el demonio
 			local hl = Instance.new("Highlight")
 			hl.FillColor = Color3.fromRGB(255, 225, 85)
 			hl.OutlineColor = Color3.fromRGB(255, 255, 255)
@@ -229,7 +729,7 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 			hl.Parent = demonModel
 			Debris:AddItem(hl, 1.0)
 
-			createImpactBurst(demonRoot.Position + Vector3.new(0, 2.0, 0), Color3.fromRGB(255, 235, 110), Color3.fromRGB(255, 255, 255), 24)
+			createImpactBurst(demonRoot.Position + Vector3.new(0, 2.0, 0), Color3.fromRGB(255, 235, 110), Color3.fromRGB(255, 255, 255), 24, 1.1)
 
 			if onEnemyDamagedCallback then
 				onEnemyDamagedCallback(player, demonModel, riposteDmg, true)
@@ -244,15 +744,19 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		return false
 	end
 
-	-- Aplicar reducción de daño por estadística Defense (hasta 55%)
+	-- Aplicar reducción por Defense + HyperArmor durante ataques pesados (Espadón Inquisidor +15%)
 	local defReduction = ProgressionService.GetDefenseReduction(player)
+	local hasHyperArmor = (now < st.HyperArmorEnd and st.HyperArmorDef > 0)
+	if hasHyperArmor then
+		defReduction = math.min(0.75, defReduction + st.HyperArmorDef)
+	end
 	local effectiveDamage = math.max(1, math.floor(rawDamage * (1 - defReduction) + 0.5))
 
-	-- 3. Bloqueo normal -> Reduce 70% del daño (recibe solo 30%) sin romper la racha de combo
+	-- 3. Bloqueo normal -> Reduce 70% del daño
 	if st.IsBlocking then
 		local reduced = math.max(1, math.floor(effectiveDamage * 0.30 + 0.5))
 		hum:TakeDamage(reduced)
-		createImpactBurst(root.Position + root.CFrame.LookVector * 2.0, Color3.fromRGB(180, 220, 255), Color3.fromRGB(255, 255, 255), 10)
+		createImpactBurst(root.Position + root.CFrame.LookVector * 2.0, Color3.fromRGB(180, 220, 255), Color3.fromRGB(255, 255, 255), 10, 0.8)
 		Remotes.Get("CombatFeedback"):FireClient(player, {
 			Position = root.Position + Vector3.new(0, 3.0, 0),
 			Damage = reduced,
@@ -262,40 +766,62 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		return hum.Health <= 0
 	end
 
-	-- 4. Golpe sin bloquear -> Daño mitigado por Defense y reinicia combo / Modo Celestial
-	CombatService.ResetCombo(player)
+	-- 4. Golpe recibido (HyperArmor no rompe el combo)
+	if not hasHyperArmor then
+		CombatService.ResetCombo(player)
+	else
+		Remotes.Get("CombatFeedback"):FireClient(player, {
+			Position = root.Position + Vector3.new(0, 3.0, 0),
+			Damage = effectiveDamage,
+			IsCrit = false,
+			Label = string.format("HYPERARMOR -%d", effectiveDamage),
+		})
+	end
 	hum:TakeDamage(effectiveDamage)
 	return hum.Health <= 0
 end
 
--- Construye el Tool equipable usando el MeshPart/Model real HunterSword importado desde Blender
-function CombatService.GiveHunterSword(player: Player)
+-- ============================================================================
+-- CONSTRUCCIÓN Y EQUIPADO DEL TOOL DE ARMA (10 ARMAS REALES + ANTI-GRIS + TRAIL)
+-- ============================================================================
+function CombatService.GiveHunterSword(player: Player, forceRebuild: boolean?)
 	local backpack = player:FindFirstChildOfClass("Backpack")
 	local char = player.Character
 	if not backpack or not char then
 		return
 	end
 
-	if backpack:FindFirstChild(Config.Sword.ToolName) or char:FindFirstChild(Config.Sword.ToolName) then
+	local existingInChar = char:FindFirstChild(Config.Sword.ToolName)
+	local existingInPack = backpack:FindFirstChild(Config.Sword.ToolName)
+	local wasEquipped = (existingInChar ~= nil)
+
+	if not forceRebuild and (existingInChar or existingInPack) then
 		return
+	end
+	if existingInChar then
+		existingInChar:Destroy()
+	end
+	if existingInPack then
+		existingInPack:Destroy()
 	end
 
+	local wDef = getEquippedWeaponDef(player)
 	local assets = ReplicatedStorage:FindFirstChild("Assets")
-	local weapons = assets and assets:FindFirstChild("Weapons")
-	local swordTemplate = weapons and weapons:FindFirstChild("HunterSword")
-	if not swordTemplate then
-		warn("[CombatService] Falta ReplicatedStorage.Assets.Weapons.HunterSword.")
-		return
-	end
+	local weaponsFolder = assets and assets:FindFirstChild("Weapons")
+	local weaponTemplate = (weaponsFolder and weaponsFolder:FindFirstChild(wDef.Id))
+		or (weaponsFolder and weaponsFolder:FindFirstChild("HunterSword"))
 
 	local tool = Instance.new("Tool")
 	tool.Name = Config.Sword.ToolName
+	tool.ToolTip = wDef.DisplayName
 	tool.RequiresHandle = true
 	tool.CanBeDropped = false
 	tool.GripPos = Vector3.new(0, 0, 0)
 	tool.GripForward = Vector3.new(0, 0, -1)
 	tool.GripUp = Vector3.new(0, 1, 0)
 	tool.GripRight = Vector3.new(1, 0, 0)
+	tool:SetAttribute("WeaponId", wDef.Id)
+	tool:SetAttribute("WeaponClass", wDef.WeaponClass)
 
 	local handle = Instance.new("Part")
 	handle.Name = "Handle"
@@ -307,84 +833,221 @@ function CombatService.GiveHunterSword(player: Player)
 	handle.Anchored = false
 	handle.Parent = tool
 
-	local swordClone = swordTemplate:Clone()
-	swordClone.Name = "HunterSwordMesh"
-	swordClone.Parent = tool
+	local bladeLength = wDef.ScaleStuds
+	if weaponTemplate then
+		local weaponClone = weaponTemplate:Clone()
+		weaponClone.Name = wDef.Id .. "_Mesh"
+		weaponClone.Parent = tool
 
-	if swordClone:IsA("Model") then
-		local _, sSize = swordClone:GetBoundingBox()
-		local maxDim = math.max(sSize.X, sSize.Y, sSize.Z)
-		if maxDim > 0.1 and maxDim < 3.0 then
-			swordClone:ScaleTo(5.2 / maxDim)
+		styleWeaponParts(weaponClone, wDef)
+
+		if weaponClone:IsA("Model") then
+			local _, sSize = weaponClone:GetBoundingBox()
+			local maxDim = math.max(sSize.X, sSize.Y, sSize.Z)
+			if maxDim > 0.05 then
+				weaponClone:ScaleTo(bladeLength / maxDim)
+			end
+		elseif weaponClone:IsA("BasePart") then
+			local maxDim = math.max(weaponClone.Size.X, weaponClone.Size.Y, weaponClone.Size.Z)
+			if maxDim > 0.05 then
+				weaponClone.Size = weaponClone.Size * (bladeLength / maxDim)
+			end
 		end
-	elseif swordClone:IsA("BasePart") then
-		local maxDim = math.max(swordClone.Size.X, swordClone.Size.Y, swordClone.Size.Z)
-		if maxDim > 0.1 and maxDim < 3.0 then
-			swordClone.Size = swordClone.Size * (5.2 / maxDim)
+
+		-- Alineación R15: nuestras armas en Blender apuntan hacia +Y/+Z; rotamos -90° en X para proyectar la hoja hacia adelante (-Z del Handle)
+		local offsetZ = if wDef.WeaponClass == "Spear" then -1.1 else -0.35
+		local alignCF = handle.CFrame * CFrame.new(0, 0, offsetZ) * CFrame.Angles(math.rad(-90), 0, 0)
+		if weaponClone:IsA("Model") then
+			weaponClone:PivotTo(alignCF)
+		elseif weaponClone:IsA("BasePart") then
+			weaponClone.CFrame = alignCF
+		end
+
+		local allParts: { BasePart } = {}
+		if weaponClone:IsA("BasePart") then
+			table.insert(allParts, weaponClone)
+		end
+		for _, desc in ipairs(weaponClone:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				table.insert(allParts, desc)
+			end
+		end
+
+		for _, part in ipairs(allParts) do
+			part.Anchored = false
+			part.CanCollide = false
+			part.CanQuery = false
+			part.Massless = true
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0 = handle
+			weld.Part1 = part
+			weld.Parent = handle
+		end
+	else
+		-- Respaldo procedural estilizado en caso de probar antes de importar el FBX
+		local blade = Instance.new("Part")
+		blade.Name = "Blade"
+		blade.Size = Vector3.new(0.18, 0.35, bladeLength * 0.78)
+		blade.Color = wDef.PartStyles.Blade.Color
+		blade.Material = wDef.PartStyles.Blade.Material
+		blade.CanCollide = false
+		blade.CanQuery = false
+		blade.Massless = true
+		blade.CFrame = handle.CFrame * CFrame.new(0, 0, -bladeLength * 0.44)
+		blade.Parent = tool
+		local wb = Instance.new("WeldConstraint")
+		wb.Part0 = handle
+		wb.Part1 = blade
+		wb.Parent = handle
+	end
+
+	-- Attachments TrailStart (base real de la hoja) y TrailEnd (punta real de la hoja, 3.8 a 5.2 studs)
+	local trailParent: BasePart = handle
+	local startPos = Vector3.new(0, 0, -0.8)
+	local endPos = Vector3.new(0, 0, -math.clamp(bladeLength * 0.85, 3.8, 5.2))
+
+	local bladePart = tool:FindFirstChild("Blade", true)
+	if bladePart and bladePart:IsA("BasePart") then
+		trailParent = bladePart
+		local sz = bladePart.Size
+		local span = math.clamp(math.max(sz.X, sz.Y, sz.Z), 3.6, 5.4)
+		local half = span * 0.5
+		if sz.Y >= sz.X and sz.Y >= sz.Z then
+			startPos = Vector3.new(0, -half, 0)
+			endPos = Vector3.new(0, half, 0)
+		elseif sz.Z >= sz.X and sz.Z >= sz.Y then
+			startPos = Vector3.new(0, 0, half)
+			endPos = Vector3.new(0, 0, -half)
+		else
+			startPos = Vector3.new(-half, 0, 0)
+			endPos = Vector3.new(half, 0, 0)
 		end
 	end
 
-	local alignCF = handle.CFrame * CFrame.Angles(math.rad(-90), 0, 0)
-	if swordClone:IsA("Model") then
-		swordClone:PivotTo(alignCF)
-	elseif swordClone:IsA("BasePart") then
-		swordClone.CFrame = alignCF
-	end
+	local attStart = Instance.new("Attachment")
+	attStart.Name = "TrailStart"
+	attStart.Position = startPos
+	attStart.Parent = trailParent
 
-	local allParts: { BasePart } = {}
-	if swordClone:IsA("BasePart") then
-		table.insert(allParts, swordClone)
-	end
-	for _, desc in ipairs(swordClone:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			table.insert(allParts, desc)
-		end
-	end
+	local attEnd = Instance.new("Attachment")
+	attEnd.Name = "TrailEnd"
+	attEnd.Position = endPos
+	attEnd.Parent = trailParent
 
-	for _, part in ipairs(allParts) do
-		part.Anchored = false
-		part.CanCollide = false
-		part.CanQuery = false
-		part.Massless = true
-		local weld = Instance.new("WeldConstraint")
-		weld.Part0 = handle
-		weld.Part1 = part
-		weld.Parent = handle
-	end
-
-	local attBase = Instance.new("Attachment")
-	attBase.Name = "TrailBase"
-	attBase.Position = Vector3.new(0, 0, -1.0)
-	attBase.Parent = handle
-
-	local attTip = Instance.new("Attachment")
-	attTip.Name = "TrailTip"
-	attTip.Position = Vector3.new(0, 0, -4.8)
-	attTip.Parent = handle
-
+	-- Estela principal personalizada por arma (MinLength 0.05, Lifetime 0.28, FaceCamera true, LightEmission >= 0.6)
 	local trail = Instance.new("Trail")
 	trail.Name = "SlashTrail"
-	trail.Attachment0 = attBase
-	trail.Attachment1 = attTip
-	trail.Lifetime = 0.20
+	trail.Attachment0 = attStart
+	trail.Attachment1 = attEnd
+	trail.Lifetime = math.max(0.28, wDef.Trail.Lifetime)
 	trail.MinLength = 0.05
-	trail.LightEmission = 0.9
-	trail.Color = ColorSequence.new(Color3.fromRGB(255, 242, 195), Color3.fromRGB(255, 255, 255))
+	trail.FaceCamera = true
+	trail.LightEmission = math.max(0.6, wDef.Trail.LightEmission)
+	trail.Color = ColorSequence.new(wDef.Trail.ColorA, wDef.Trail.ColorB)
+	trail.WidthScale = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1.0),
+		NumberSequenceKeypoint.new(1, 0.0),
+	})
 	trail.Transparency = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 0.12),
+		NumberSequenceKeypoint.new(0.65, 0.50),
 		NumberSequenceKeypoint.new(1, 1.0),
 	})
 	trail.Enabled = false
-	trail.Parent = handle
+	trail.Parent = trailParent
+
+	-- Segunda capa de estela para Modo Celestial (doble capa luminosa)
+	local celTrail = Instance.new("Trail")
+	celTrail.Name = "CelestialTrail"
+	celTrail.Attachment0 = attStart
+	celTrail.Attachment1 = attEnd
+	celTrail.Lifetime = 0.36
+	celTrail.MinLength = 0.05
+	celTrail.FaceCamera = true
+	celTrail.LightEmission = 1.0
+	celTrail.Color = ColorSequence.new(
+		if wDef.CelestialType == "ApocalypticStar" then Color3.fromRGB(130, 228, 255) else Color3.fromRGB(255, 225, 85),
+		Color3.fromRGB(255, 255, 255)
+	)
+	celTrail.WidthScale = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1.35),
+		NumberSequenceKeypoint.new(1, 0.0),
+	})
+	celTrail.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.12),
+		NumberSequenceKeypoint.new(1, 1.0),
+	})
+	celTrail.Enabled = false
+	celTrail.Parent = trailParent
+
+	attachWeaponIdleVFX(handle, wDef)
 
 	tool.Parent = backpack
-
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	if hum then
-		hum:EquipTool(tool)
+	if wasEquipped or forceRebuild ~= false then
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then
+			hum:EquipTool(tool)
+		end
 	end
 end
 
+function CombatService.ApplyEquippedLoadout(player: Player)
+	local wDef = getEquippedWeaponDef(player)
+	local armorIdAttr = player:GetAttribute("EquippedArmor")
+	local armorId = if type(armorIdAttr) == "string" and armorIdAttr ~= "" then armorIdAttr else "PeregrinoParamo"
+
+	-- Sincronizar atributos de combate al cliente
+	player:SetAttribute("EquippedWeapon", wDef.Id)
+	player:SetAttribute("WeaponClass", wDef.WeaponClass)
+	player:SetAttribute("WeaponWalkSpeedMult", 1 + (wDef.CombatWalkSpeedBonus or 0))
+
+	-- Si cambió de arma fuera de las 2 Celestiales, desactivar Modo Celestial activo
+	local st = getState(player)
+	if st.CelestialActive and not wDef.HasCelestial12 then
+		CombatService.DeactivateCelestial(player, false)
+	else
+		broadcastComboState(player, st, false)
+	end
+
+	-- Reconstruir el Tool 3D con el modelo, colores anti-gris, trail y VFX exactos del arma equipada
+	CombatService.GiveHunterSword(player, true)
+
+	-- Aplicar armadura equipada
+	local char = player.Character
+	if char then
+		local oldArmorVisual = char:FindFirstChild("EquippedArmorVisual")
+		if oldArmorVisual then
+			oldArmorVisual:Destroy()
+		end
+		local assets = ReplicatedStorage:FindFirstChild("Assets")
+		local armorsFolder = assets and assets:FindFirstChild("Armors")
+		local armorTpl = armorsFolder and armorsFolder:FindFirstChild(armorId)
+		local upperTorso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+		if armorTpl and armorTpl:IsA("Model") and upperTorso and upperTorso:IsA("BasePart") then
+			local clone = armorTpl:Clone()
+			clone.Name = "EquippedArmorVisual"
+			clone:PivotTo(upperTorso.CFrame)
+			for _, d in ipairs(clone:GetDescendants()) do
+				if d:IsA("BasePart") then
+					d.Anchored = false
+					d.CanCollide = false
+					d.Massless = true
+					local w = Instance.new("WeldConstraint")
+					w.Part0 = upperTorso
+					w.Part1 = d
+					w.Parent = d
+				end
+			end
+			clone.Parent = char
+		end
+	end
+
+	ProgressionService.RefreshCharacterStats(player, false)
+end
+
+-- ============================================================================
+-- EJECUCIÓN DE ATAQUE CON TODAS LAS SUBESTADÍSTICAS SOULS/BLOODBORNE
+-- ============================================================================
 function CombatService.PerformAttack(player: Player, rawComboStep: unknown)
 	local char = player.Character
 	if not char then
@@ -406,42 +1069,96 @@ function CombatService.PerformAttack(player: Player, rawComboStep: unknown)
 		return
 	end
 
+	local wDef = getEquippedWeaponDef(player)
+	local maxSteps = 4
 	local comboStep = 1
 	if type(rawComboStep) == "number" then
-		comboStep = math.clamp(math.floor(rawComboStep), 1, 3)
+		comboStep = math.clamp(math.floor(rawComboStep), 1, maxSteps)
 	end
 
+	local effectiveSpeed = wDef.AttackSpeed
+	if st.CelestialActive and st.CelestialType == "ApocalypticStar" then
+		effectiveSpeed *= 1.25 -- +25% velocidad de ataque en Ascensión Apocalíptica
+	end
+
+	local minCooldown = math.max(0.18, 0.36 / effectiveSpeed)
 	local now = os.clock()
-	if now - (lastAttackTime[player] or 0) < (Config.Sword.Cooldown * 0.72) then
+	if now - (lastAttackTime[player] or 0) < (minCooldown * 0.78) then
 		return
 	end
-	if not ProgressionService.ConsumeStamina(player, 8) then
+
+	local staminaCost = math.max(3, math.floor(8 * (wDef.StaminaCostMult or 1.0) + 0.5))
+	if not ProgressionService.ConsumeStamina(player, staminaCost) then
 		return
 	end
 	lastAttackTime[player] = now
 
-	local isFinisher = (comboStep == 3)
+	-- Replicar swing a todos los clientes (otros jugadores ven la animación R15 + SlashVFX + Trail)
+	Remotes.Get("WeaponSwing"):FireAllClients({
+		Player = player,
+		WeaponId = wDef.Id,
+		WeaponClass = wDef.WeaponClass,
+		Step = comboStep,
+		AttackSpeed = effectiveSpeed,
+		Celestial = st.CelestialActive,
+	})
 
-	-- Trail dorado brillante en Modo Celestial, blanco-plateado/dorado normal
+	local isFinisher = (comboStep >= maxSteps)
+
+	-- HyperArmor durante el swing de armas colosales (Espadón del Inquisidor +15% Def)
+	if wDef.HyperArmorDef and wDef.HyperArmorDef > 0 then
+		st.HyperArmorDef = wDef.HyperArmorDef
+		st.HyperArmorEnd = now + (0.48 / effectiveSpeed)
+	end
+
+	-- Activar estela durante la ventana real de ataque (doble capa en Modo Celestial)
 	local trail = tool:FindFirstChild("SlashTrail", true) :: Trail?
+	local celTrail = tool:FindFirstChild("CelestialTrail", true) :: Trail?
+	local trailDuration = math.clamp((isFinisher and 0.34 or 0.24) / effectiveSpeed, 0.16, 0.44)
 	if trail then
-		if st.CelestialActive then
-			trail.Color = ColorSequence.new(Color3.fromRGB(255, 215, 70), Color3.fromRGB(135, 230, 255))
-		elseif isFinisher then
-			trail.Color = ColorSequence.new(Color3.fromRGB(255, 215, 110), Color3.fromRGB(255, 255, 255))
-		else
-			trail.Color = ColorSequence.new(Color3.fromRGB(245, 240, 225), Color3.fromRGB(255, 255, 255))
-		end
 		trail.Enabled = true
-		task.delay(isFinisher and 0.30 or 0.22, function()
+		task.delay(trailDuration, function()
 			if trail and trail.Parent then
 				trail.Enabled = false
 			end
 		end)
 	end
+	if celTrail and st.CelestialActive then
+		celTrail.Enabled = true
+		task.delay(trailDuration + 0.04, function()
+			if celTrail and celTrail.Parent then
+				celTrail.Enabled = false
+			end
+		end)
+	end
 
-	local boxCF = root.CFrame * CFrame.new(0, 0, -Config.Sword.HitboxForwardOffset)
-	local boxSize = isFinisher and (Config.Sword.HitboxSize + Vector3.new(1.2, 1.0, 1.4)) or Config.Sword.HitboxSize
+	-- Proyectil de San Miguel cada 3er golpe en Modo Celestial ("Ira del Arcángel")
+	if st.CelestialActive and st.CelestialType == "ArchangelFire" then
+		st.CelestialSwingHits += 1
+		if st.CelestialSwingHits % 3 == 0 then
+			fireArchangelFireSlash(player, root, wDef, wDef.Damage * 1.25)
+		end
+	end
+
+	-- Pilar de Luz AoE de Virgen Apocalíptica en el último golpe del combo en Modo Celestial
+	if st.CelestialActive and st.CelestialType == "ApocalypticStar" and isFinisher then
+		local pillarPos = root.Position + root.CFrame.LookVector * 8.5
+		summonApocalypticLightPillar(player, pillarPos, wDef, wDef.Damage)
+	end
+
+	-- Hitbox adaptada por Alcance (+10% Lanza) y Cono Amplio (Espadón Inquisidor)
+	local rangeMult = 1.0 + (wDef.RangeBonus or 0)
+	local baseReach = if wDef.WeaponClass == "Spear" then 7.2 elseif wDef.WeaponClass == "Heavy" then 6.2 else 5.2
+	local forwardOffset = (baseReach * 0.56) * rangeMult
+	local width = if wDef.WideConeHitbox then 10.5 elseif wDef.WeaponClass == "Heavy" then 8.2 elseif wDef.WeaponClass == "Rapier" then 4.8 else 6.6
+	local depth = baseReach * rangeMult
+	if isFinisher then
+		width += 1.4
+		depth += 1.2
+	end
+
+	local boxCF = root.CFrame * CFrame.new(0, 0, -forwardOffset)
+	local boxSize = Vector3.new(width, 6.2, depth)
 	local params = OverlapParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = { char }
@@ -457,62 +1174,163 @@ function CombatService.PerformAttack(player: Player, rawComboStep: unknown)
 			local enemyRoot = enemyModel:FindFirstChild("HumanoidRootPart") :: BasePart?
 			if enemyHum and enemyRoot and enemyHum.Health > 0 then
 				damagedModels[enemyModel] = true
+				local eStatus = getEnemyStatus(enemyModel)
 
-				local isCrit = math.random() <= Config.Sword.CritChance
-				local baseDmg = isCrit and Config.Sword.CritDamage or Config.Sword.Damage
-				local dmg = isFinisher and math.floor(baseDmg * 1.35 + 0.5) or baseDmg
-
-				-- Buff Modo Celestial (+50% daño adicional -> x1.5)
-				if st.CelestialActive then
-					dmg = math.floor(dmg * 1.5 + 0.5)
+				local critChance = wDef.CritChance or 0.05
+				local isCrit = math.random() <= critChance
+				local dmgFloat = wDef.Damage * (if isCrit then 1.5 else 1.0)
+				if isFinisher then
+					dmgFloat *= 1.30
 				end
 
-				-- Buff Elixir de Furia Andina (+30%), Furia del Volcán (+35%+) y mejoras de tienda
+				-- Modo Celestial San Miguel (+25% daño)
+				if st.CelestialActive and st.CelestialType == "ArchangelFire" then
+					dmgFloat *= 1.25
+				end
+
+				-- Substat: Perforación de armadura (+15% Virgen Apocalíptica)
+				if wDef.ArmorPenetration and wDef.ArmorPenetration > 0 then
+					dmgFloat *= (1 + wDef.ArmorPenetration)
+				end
+
+				-- Substat: +15% Daño a Jefes y Minijefes (Acero de las Catacumbas)
+				local isBossTarget = (enemyModel:GetAttribute("IsBoss") == true or enemyModel:GetAttribute("IsMiniBoss") == true)
+				if isBossTarget and wDef.BossDamageMult and wDef.BossDamageMult > 1.0 then
+					dmgFloat *= wDef.BossDamageMult
+				end
+
+				-- Substat: Daño elemental de fuego (Tumi +15%)
+				if wDef.FireDamageBonus and wDef.FireDamageBonus > 0 then
+					dmgFloat *= (1 + wDef.FireDamageBonus)
+				end
+
+				-- Pasiva "Ceniza del Pacto" (-10% Def en enemigo durante 4s -> +10% daño recibido)
+				if now < eStatus.AshDebuffEnd then
+					dmgFloat *= 1.10
+				end
+				if wDef.AshDebuffDef and wDef.AshDebuffDef > 0 then
+					eStatus.AshDebuffEnd = now + 4.0
+					createImpactBurst(enemyRoot.Position + Vector3.new(0, 1.8, 0), Color3.fromRGB(45, 38, 42), Color3.fromRGB(255, 85, 22), 10, 0.95)
+				end
+
+				-- Buffs de pociones, habilidad R y mejoras de herrero
 				local furyEnd = player:GetAttribute("FuryBuffEnd")
 				if type(furyEnd) == "number" and now < furyEnd then
-					dmg = math.floor(dmg * 1.30 + 0.5)
+					dmgFloat *= 1.30
 				end
 				local volcEnd = player:GetAttribute("VolcanoFuryEnd")
 				if type(volcEnd) == "number" and now < volcEnd then
 					local vMult = tonumber(player:GetAttribute("VolcanoFuryMult")) or 1.35
-					dmg = math.floor(dmg * vMult + 0.5)
-					createImpactBurst(enemyRoot.Position + Vector3.new(0, 2.0, 0), Color3.fromRGB(255, 115, 25), Color3.fromRGB(255, 215, 70), 14)
+					dmgFloat *= vMult
+					createImpactBurst(enemyRoot.Position + Vector3.new(0, 2.0, 0), Color3.fromRGB(255, 115, 25), Color3.fromRGB(255, 215, 70), 12, 1.0)
 				end
 				local permBonus = player:GetAttribute("WeaponDamageMult")
 				if type(permBonus) == "number" and permBonus > 1.0 then
-					dmg = math.floor(dmg * permBonus + 0.5)
+					dmgFloat *= permBonus
 				end
 
+				local dmg = math.max(1, math.floor(dmgFloat + 0.5))
 				enemyHum:TakeDamage(dmg)
 				CombatService.AddComboHit(player, 1)
 
+				-- Substat: Robo de Vida (Filo del Pacto de Cantuña +5%)
+				if wDef.Lifesteal and wDef.Lifesteal > 0 and humanoid.Health < humanoid.MaxHealth then
+					local heal = math.max(1, math.floor(dmg * wDef.Lifesteal + 0.5))
+					humanoid.Health = math.min(humanoid.MaxHealth, humanoid.Health + heal)
+				end
+
+				-- Substat: Quemadura DoT (Cantuña 8 DPS / San Miguel 10 DPS por 3s)
+				if wDef.BurnDPS and wDef.BurnDPS > 0 then
+					eStatus.BurnDPS = wDef.BurnDPS
+					eStatus.BurnEndTime = now + (wDef.BurnDuration or 3.0)
+					if eStatus.BurnNextTick <= now then
+						eStatus.BurnNextTick = now + 0.9
+					end
+					eStatus.BurnSource = player
+				end
+
+				-- Substat: Sangrado estilo Bloodborne (acumula 0..100 -> -10% HP actual + explosión sangre)
+				if wDef.BleedBuildUp and wDef.BleedBuildUp > 0 and enemyHum.Health > 0 then
+					eStatus.Bleed += wDef.BleedBuildUp
+					eStatus.LastBleedHit = now
+					if eStatus.Bleed >= 100 then
+						eStatus.Bleed = 0
+						local bleedBurst = math.clamp(math.floor(enemyHum.Health * 0.10 + 0.5), 18, 350)
+						enemyHum:TakeDamage(bleedBurst)
+						createImpactBurst(enemyRoot.Position + Vector3.new(0, 2.2, 0), Color3.fromRGB(190, 12, 24), Color3.fromRGB(70, 5, 12), 28, 1.35)
+						feedbackRemote:FireClient(player, {
+							Position = enemyRoot.Position + Vector3.new(0, 4.0, 0),
+							Damage = bleedBurst,
+							IsCrit = true,
+							Label = string.format("🩸 HEMORRAGIA -%d!", bleedBurst),
+							WeaponId = wDef.Id,
+						})
+						if wDef.BleedStaminaRestore and wDef.BleedStaminaRestore > 0 then
+							ProgressionService.RestoreStaminaFraction(player, wDef.BleedStaminaRestore)
+						end
+						if onEnemyDamagedCallback then
+							onEnemyDamagedCallback(player, enemyModel, bleedBurst, true)
+						end
+					end
+				end
+
+				-- Substat: Ruptura de Postura / GuardBreak (Macana +35, Inquisidor +40 -> Stun 1.5s)
+				if wDef.PoiseDamage and wDef.PoiseDamage > 0 and enemyHum.Health > 0 then
+					local poiseGain = wDef.PoiseDamage * (if isFinisher then 1.3 else 1.0)
+					eStatus.Poise += poiseGain
+					eStatus.LastPoiseHit = now
+					if eStatus.Poise >= 100 or (wDef.GuardBreak and enemyModel:GetAttribute("IsBlocking") == true) then
+						eStatus.Poise = 0
+						enemyModel:SetAttribute("StunUntil", now + 1.5)
+						ProceduralAnimator.TriggerParryStun(enemyModel, 1.5)
+						createShockwaveRing(enemyRoot.Position, Color3.fromRGB(245, 200, 82), 7.5)
+						feedbackRemote:FireClient(player, {
+							Position = enemyRoot.Position + Vector3.new(0, 4.2, 0),
+							Damage = 0,
+							IsCrit = true,
+							Label = "⚡ ¡POSTURA ROTA!",
+							WeaponId = wDef.Id,
+						})
+					end
+				end
+
+				-- Empuje proporcional al peso del arma
 				local pushDir = (enemyRoot.Position - root.Position) * Vector3.new(1, 0, 1)
 				pushDir = if pushDir.Magnitude > 0.01 then pushDir.Unit else root.CFrame.LookVector
-				local kbSpeed = isFinisher and (Config.Sword.KnockbackSpeed * 1.45) or Config.Sword.KnockbackSpeed
-				local kbUp = isFinisher and 14 or 9
+				local weightKB = if wDef.WeaponClass == "Heavy" then 1.45 elseif wDef.WeaponClass == "Rapier" then 0.72 else 1.0
+				local kbSpeed = Config.Sword.KnockbackSpeed * weightKB * (if isFinisher then 1.35 else 1.0)
+				local kbUp = if isFinisher then 13 else 8
 				enemyRoot.AssemblyLinearVelocity = pushDir * kbSpeed + Vector3.new(0, kbUp, 0)
 
+				-- Hit Flash visible de 0.12s (blanco en golpe normal, rojo/dorado en crítico o celestial)
 				local hl = Instance.new("Highlight")
-				hl.FillColor = st.CelestialActive and Color3.fromRGB(255, 225, 95)
-					or (isCrit and Color3.fromRGB(255, 220, 80) or Color3.fromRGB(255, 40, 40))
-				hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-				hl.FillTransparency = 0.4
+				hl.FillColor = if st.CelestialActive then Color3.fromRGB(255, 225, 95)
+					elseif isCrit then Color3.fromRGB(255, 45, 45)
+					else Color3.fromRGB(255, 255, 255)
+				hl.OutlineColor = if isCrit then Color3.fromRGB(255, 210, 80) else Color3.fromRGB(255, 70, 70)
+				hl.FillTransparency = 0.25
 				hl.Adornee = enemyModel
 				hl.Parent = enemyModel
-				Debris:AddItem(hl, 0.1)
+				Debris:AddItem(hl, 0.12)
 
 				createImpactBurst(
 					part.Position,
-					st.CelestialActive and Color3.fromRGB(255, 235, 120) or Color3.fromRGB(255, 225, 175),
-					st.CelestialActive and Color3.fromRGB(120, 225, 255) or Color3.fromRGB(220, 38, 32),
-					(isCrit or isFinisher) and 20 or 14
+					if st.CelestialActive then Color3.fromRGB(255, 235, 120) else wDef.ImpactColorA,
+					if st.CelestialActive then Color3.fromRGB(130, 225, 255) else wDef.ImpactColorB,
+					if (isCrit or isFinisher) then 22 else 14,
+					if wDef.WeaponClass == "Heavy" then 1.25 else 1.0
 				)
+				if isFinisher and wDef.WeaponClass == "Heavy" then
+					createShockwaveRing(enemyRoot.Position, wDef.ImpactColorA, 8.5)
+				end
 
 				feedbackRemote:FireClient(player, {
 					Position = enemyRoot.Position + Vector3.new(0, 3.0, 0),
 					Damage = dmg,
 					IsCrit = isCrit,
 					ComboStep = comboStep,
+					IsFinisher = isFinisher,
+					WeaponId = wDef.Id,
 				})
 
 				if onEnemyDamagedCallback then
@@ -551,18 +1369,77 @@ function CombatService.Init()
 		end
 	end)
 
-	-- Expiración automática del combo tras 8 segundos sin golpear
+	-- Loop de Heartbeat: expiración de combos (5s para Celestial 12), fin de Modo Celestial (12s), Burn DoT y decay de estados
 	RunService.Heartbeat:Connect(function()
 		local now = os.clock()
+
 		for player, st in pairs(states) do
-			if st.ComboCount > 0 and (now - st.LastHitTime) >= COMBO_DECAY_SEC then
-				CombatService.ResetCombo(player)
+			if not player.Parent then
+				states[player] = nil
+				continue
+			end
+
+			if st.CelestialActive then
+				if now >= st.CelestialEndTime then
+					CombatService.DeactivateCelestial(player, true)
+				end
+			elseif st.ComboCount > 0 then
+				local wDef = getEquippedWeaponDef(player)
+				local decaySec = if wDef.HasCelestial12 then WeaponConfig.CELESTIAL_12.DecaySeconds else 8.0
+				if (now - st.LastHitTime) >= decaySec then
+					CombatService.ResetCombo(player)
+				end
+			end
+		end
+
+		-- Quemadura DoT y limpieza de estados de enemigos
+		local feedbackRemote = Remotes.Get("CombatFeedback")
+		for enemyModel, es in pairs(enemyStatuses) do
+			if not enemyModel.Parent then
+				enemyStatuses[enemyModel] = nil
+				continue
+			end
+			local eHum = enemyModel:FindFirstChildOfClass("Humanoid")
+			local eRoot = enemyModel:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if not eHum or not eRoot or eHum.Health <= 0 then
+				enemyStatuses[enemyModel] = nil
+				continue
+			end
+
+			-- Ticks de Quemadura
+			if es.BurnDPS > 0 and now < es.BurnEndTime and now >= es.BurnNextTick then
+				es.BurnNextTick = now + 1.0
+				local burnDmg = math.max(1, math.floor(es.BurnDPS + 0.5))
+				eHum:TakeDamage(burnDmg)
+				createImpactBurst(eRoot.Position + Vector3.new(0, 2.2, 0), Color3.fromRGB(255, 130, 28), Color3.fromRGB(255, 225, 85), 8, 0.75)
+				if es.BurnSource and es.BurnSource.Parent then
+					feedbackRemote:FireClient(es.BurnSource, {
+						Position = eRoot.Position + Vector3.new(0, 3.3, 0),
+						Damage = burnDmg,
+						IsCrit = false,
+						Label = string.format("🔥 -%d", burnDmg),
+					})
+					if onEnemyDamagedCallback then
+						onEnemyDamagedCallback(es.BurnSource, enemyModel, burnDmg, false)
+					end
+				end
+			elseif es.BurnDPS > 0 and now >= es.BurnEndTime then
+				es.BurnDPS = 0
+			end
+
+			-- Decay natural de Bleed y Poise tras 8s sin recibir golpes
+			if es.Bleed > 0 and (now - es.LastBleedHit) > STATUS_DECAY_SEC then
+				es.Bleed = 0
+			end
+			if es.Poise > 0 and (now - es.LastPoiseHit) > STATUS_DECAY_SEC then
+				es.Poise = 0
 			end
 		end
 	end)
 end
 
 function CombatService.CleanupPlayer(player: Player)
+	clearCelestialBackRig(player)
 	lastAttackTime[player] = nil
 	states[player] = nil
 end

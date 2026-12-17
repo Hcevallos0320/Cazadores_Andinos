@@ -271,6 +271,16 @@ local function spawnExecutioner(homePos: Vector3, container: Folder)
 		if killer then
 			GameLoop.AddKillReward(killer, 130)
 			ProgressionService.AddXP(killer, 140)
+			local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
+			local getFn = api and api:FindFirstChild("GetData")
+			local syncFn = api and api:FindFirstChild("SyncUI")
+			if getFn and getFn:IsA("BindableFunction") then
+				local data = getFn:Invoke(killer)
+				if type(data) == "table" and type(data.Materials) == "table" then
+					data.Materials.EsenciaAyaHuma = (tonumber(data.Materials.EsenciaAyaHuma) or 0) + 2
+				end
+			end
+			if syncFn and syncFn:IsA("BindableFunction") then syncFn:Invoke(killer) end
 		end
 		root.Anchored = true
 		Debris:AddItem(exec, 1.6)
@@ -307,9 +317,11 @@ local function spawnExecutioner(homePos: Vector3, container: Folder)
 							if weaponPart then
 								Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SwingTrail", Part = weaponPart, Theme = "Executioner", Duration = 0.4 })
 							end
+							Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SlashArc", CFrame = root.CFrame, Style = "HorizontalRL", Theme = "Executioner", Scale = 1.5 })
 							if pRoot.Parent and (pRoot.Position - root.Position).Magnitude <= 13.5 then
 								CombatService.ResolveIncomingEnemyHit(plr, exec, 32)
 							end
+							task.wait(0.65)
 						end
 					elseif roll == 2 then
 						-- Aplastamiento con Espinas (0.8s destello rojo + anillo expansivo)
@@ -318,10 +330,12 @@ local function spawnExecutioner(homePos: Vector3, container: Folder)
 						task.wait(0.80)
 						if alive and exec.Parent and not (type(exec:GetAttribute("StunUntil")) == "number" and os.clock() < (exec:GetAttribute("StunUntil") :: number)) then
 							local impact = root.Position + root.CFrame.LookVector * 5.5 - Vector3.new(0, 2.5, 0)
+							Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SlashArc", CFrame = root.CFrame, Style = "VerticalSlam", Theme = "Executioner", Scale = 1.6 })
 							Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "GroundWave", Position = impact, Radius = 13, Theme = "Executioner" })
 							if pRoot.Parent and (pRoot.Position - impact).Magnitude <= 13.0 then
 								CombatService.ResolveIncomingEnemyHit(plr, exec, 42)
 							end
+							task.wait(0.75)
 						end
 					else
 						-- Embestida Blindada (carga con hombro de púas + empuje)
@@ -400,12 +414,19 @@ local function spawnSummonedSkeleton(pos: Vector3, container: Folder, ownerList:
 		while alive and skel.Parent do
 			local plr, pRoot, dist = findNearestPlayer(root.Position, 48)
 			if plr and pRoot then
-				if dist <= 7.5 and (os.clock() - lastAtk) >= 1.15 then
+				if dist <= 7.5 and (os.clock() - lastAtk) >= 1.45 then
 					lastAtk = os.clock()
+					hum:MoveTo(root.Position)
+					root.CFrame = CFrame.lookAt(root.Position, Vector3.new(pRoot.Position.X, root.Position.Y, pRoot.Position.Z))
 					ProceduralAnimator.TriggerEnemyAttack(skel, "QuickSlash")
-					task.wait(0.28)
-					if alive and skel.Parent and pRoot.Parent and (pRoot.Position - root.Position).Magnitude <= 8.5 then
-						CombatService.ResolveIncomingEnemyHit(plr, skel, 12)
+					Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "Telegraph", Position = root.Position + Vector3.new(0, 2.4, 0), Theme = "Necromancer" })
+					task.wait(0.45)
+					if alive and skel.Parent and pRoot.Parent then
+						Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SlashArc", CFrame = root.CFrame, Style = "HorizontalRL", Theme = "Necromancer", Scale = 0.95 })
+						if (pRoot.Position - root.Position).Magnitude <= 8.5 then
+							CombatService.ResolveIncomingEnemyHit(plr, skel, 12)
+						end
+						task.wait(0.60)
 					end
 				else
 					hum:MoveTo(pRoot.Position)
@@ -456,6 +477,16 @@ local function spawnNecromancer(homePos: Vector3, container: Folder)
 		if killer then
 			GameLoop.AddKillReward(killer, 145)
 			ProgressionService.AddXP(killer, 160)
+			local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
+			local getFn = api and api:FindFirstChild("GetData")
+			local syncFn = api and api:FindFirstChild("SyncUI")
+			if getFn and getFn:IsA("BindableFunction") then
+				local data = getFn:Invoke(killer)
+				if type(data) == "table" and type(data.Materials) == "table" then
+					data.Materials.EsenciaAyaHuma = (tonumber(data.Materials.EsenciaAyaHuma) or 0) + 2
+				end
+			end
+			if syncFn and syncFn:IsA("BindableFunction") then syncFn:Invoke(killer) end
 		end
 		root.Anchored = true
 		Debris:AddItem(necro, 1.5)
@@ -635,6 +666,22 @@ local function spawnDamaTapada(homePos: Vector3, container: Folder)
 		if killer then
 			GameLoop.AddKillReward(killer, 140)
 			ProgressionService.AddXP(killer, 150)
+			local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
+			local getFn = api and api:FindFirstChild("GetData")
+			local saveFn = api and api:FindFirstChild("ForceSave")
+			if getFn and getFn:IsA("BindableFunction") then
+				local data = getFn:Invoke(killer)
+				if type(data) == "table" and type(data.Materials) == "table" then
+					data.Materials.VeloDama = (tonumber(data.Materials.VeloDama) or 0) + 1
+				end
+			end
+			if saveFn and saveFn:IsA("BindableFunction") then
+				task.spawn(function() saveFn:Invoke(killer) end)
+			end
+			Remotes.Get("VendorNotify"):FireClient(killer, {
+				Text = "¡La Dama Tapada vencida! +1 Velo de la Dama | +150 XP",
+				Success = true,
+			})
 		end
 		root.Anchored = true
 		Debris:AddItem(dama, 1.6)

@@ -87,11 +87,17 @@
       },
       "Shared": {
         "$path": "src/shared"
+      },
+      "Modules": {
+        "$path": "src/modules"
       }
     },
     "ServerScriptService": {
       "$className": "ServerScriptService",
       "$ignoreUnknownInstances": true,
+      "DataStoreManager": {
+        "$path": "src/server_root/DataStoreManager.server.luau"
+      },
       "Server": {
         "$path": "src/server"
       }

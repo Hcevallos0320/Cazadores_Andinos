@@ -526,6 +526,19 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 			GameLoop.AddKillReward(killer, reward)
 			local xpGain = if zoneName == "Catacombs" then 90 else 45
 			ProgressionService.AddXP(killer, xpGain)
+			-- Drop de material persistente en SessionData (EsenciaAyaHuma)
+			local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
+			local getFn = api and api:FindFirstChild("GetData")
+			local syncFn = api and api:FindFirstChild("SyncUI")
+			if getFn and getFn:IsA("BindableFunction") then
+				local data = getFn:Invoke(killer)
+				if type(data) == "table" and type(data.Materials) == "table" then
+					data.Materials.EsenciaAyaHuma = (tonumber(data.Materials.EsenciaAyaHuma) or 0) + 1
+				end
+			end
+			if syncFn and syncFn:IsA("BindableFunction") then
+				syncFn:Invoke(killer)
+			end
 		end
 
 		-- Muerte dramática fluida: cae de rodillas -> colapsa al suelo + cenizas oscuras (cero explosión de piezas)
@@ -651,7 +664,8 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 							then "QuickSlash"
 							elseif roll == 2 then "OverheadSlam"
 							else "LungeThrust"
-						local windupSec = if atkType == "QuickSlash" then 0.35 elseif atkType == "OverheadSlam" then 0.75 else 0.42
+						-- Telegrafiado Souls (mínimo 0.45s) para dar ventana real de esquive o Parry
+						local windupSec = if atkType == "QuickSlash" then 0.45 elseif atkType == "OverheadSlam" then 0.72 else 0.48
 						local dmgMult = if atkType == "OverheadSlam" then 1.50 elseif atkType == "LungeThrust" then 1.20 else 1.0
 
 						DemonAnimator.TriggerAttack(demon, atkType)
@@ -687,6 +701,17 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 								Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SwingTrail", Part = bladeP, Theme = "AyaHuma", Duration = 0.32 })
 							end
 						end
+						-- Arco de Corte 3D oscuro/rojo en el instante real del golpe
+						local slashStyle = if atkType == "OverheadSlam" then "VerticalSlam"
+							elseif atkType == "LungeThrust" then "ThrustCone"
+							else "HorizontalRL"
+						Remotes.Get("EnemyVFX"):FireAllClients({
+							Kind = "SlashArc",
+							CFrame = root.CFrame,
+							Style = slashStyle,
+							Theme = "AyaHuma",
+							Scale = if atkType == "OverheadSlam" then 1.45 else 1.22,
+						})
 						if atkType == "OverheadSlam" and alive and demon.Parent then
 							Remotes.Get("EnemyVFX"):FireAllClients({
 								Kind = "GroundWave",
@@ -731,11 +756,13 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 							if type(stunCheck) == "number" and os.clock() < stunCheck then
 								continue
 							end
-							local hitDist = (targetRoot.Position - root.Position).Magnitude
+							local toTarget = (targetRoot.Position - root.Position) * Vector3.new(1, 0, 1)
+							local hitDist = toTarget.Magnitude
 							local hitReach = if atkType == "LungeThrust" then (Config.Demon.AttackRange + 4.5) else (Config.Demon.AttackRange + 2.8)
+							local inFront = (hitDist < 2.2) or (hitDist > 0.01 and toTarget.Unit:Dot(root.CFrame.LookVector) >= 0.15)
 							local targetChar = targetRoot.Parent
 							local targetHum = targetChar and targetChar:FindFirstChildOfClass("Humanoid")
-							if targetHum and targetHum.Health > 0 and hitDist <= hitReach then
+							if targetHum and targetHum.Health > 0 and hitDist <= hitReach and inFront then
 								local finalDmg = math.round(attackDmg * dmgMult)
 								local killed = CombatService.ResolveIncomingEnemyHit(targetPlayer, demon, finalDmg)
 								if killed then
@@ -748,12 +775,20 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 
 							-- 2. Combo de 2 Golpes: si fue QuickSlash y no lo parrearon, suelta un revés 0.35s después
 							if atkType == "QuickSlash" and alive and demon.Parent and targetRoot.Parent then
-								task.wait(0.35)
+								-- Pausa de recuperación Souls (0.68s) para ventana clara de contraataque
+						task.wait(0.68)
 								local stun2 = demon:GetAttribute("StunUntil")
 								if alive and demon.Parent and targetRoot.Parent and not (type(stun2) == "number" and os.clock() < stun2) then
 									local look2 = Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z)
 									root.CFrame = CFrame.lookAt(root.Position, look2)
 									DemonAnimator.TriggerAttack(demon, "QuickSlash")
+									Remotes.Get("EnemyVFX"):FireAllClients({
+										Kind = "SlashArc",
+										CFrame = root.CFrame,
+										Style = "HorizontalLR",
+										Theme = "AyaHuma",
+										Scale = 1.18,
+									})
 									if (targetRoot.Position - root.Position).Magnitude <= (Config.Demon.AttackRange + 3.0) then
 										local killed2 = CombatService.ResolveIncomingEnemyHit(targetPlayer, demon, math.round(attackDmg * 0.95))
 										if killed2 then
@@ -765,7 +800,8 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 								end
 							end
 						end
-						task.wait(0.35)
+						-- Pausa de recuperación Souls (0.68s) para ventana clara de contraataque
+						task.wait(0.68)
 					else
 						-- Rodeo lateral táctico mientras recarga entre ataques
 						if now >= nextStrafeFlip then

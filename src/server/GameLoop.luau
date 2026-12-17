@@ -330,13 +330,29 @@ function GameLoop.ArrangeStarterShopsAndVendors()
 	print("[GameLoop] Paseo Comercial Seguro armado: 3 tiendas en StaticWorld + 3 vendedores en Vendors detrás de sus mostradores.")
 end
 
+local function syncSessionCoins(player: Player, coins: number, kills: number)
+	local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
+	local getFn = api and api:FindFirstChild("GetData")
+	local syncFn = api and api:FindFirstChild("SyncUI")
+	if getFn and getFn:IsA("BindableFunction") then
+		local data = getFn:Invoke(player)
+		if type(data) == "table" then
+			data.Coins = coins
+			data.Kills = kills
+		end
+	end
+	if syncFn and syncFn:IsA("BindableFunction") then
+		syncFn:Invoke(player)
+	end
+end
+
 function GameLoop.InitPlayer(player: Player)
 	playerStats[player] = {
-		Coins = 0,
+		Coins = 100,
 		Kills = 0,
 	}
 	Remotes.Get("HUDUpdate"):FireClient(player, {
-		Coins = 0,
+		Coins = 100,
 		Kills = 0,
 	})
 end
@@ -344,10 +360,11 @@ end
 function GameLoop.AddCoins(player: Player, coins: number)
 	local stats = playerStats[player]
 	if not stats then
-		stats = { Coins = 0, Kills = 0 }
+		stats = { Coins = 100, Kills = 0 }
 		playerStats[player] = stats
 	end
 	stats.Coins += coins
+	syncSessionCoins(player, stats.Coins, stats.Kills)
 	Remotes.Get("HUDUpdate"):FireClient(player, {
 		Coins = stats.Coins,
 		Kills = stats.Kills,
@@ -358,11 +375,12 @@ end
 function GameLoop.AddKillReward(player: Player, coins: number)
 	local stats = playerStats[player]
 	if not stats then
-		stats = { Coins = 0, Kills = 0 }
+		stats = { Coins = 100, Kills = 0 }
 		playerStats[player] = stats
 	end
 	stats.Coins += coins
 	stats.Kills += 1
+	syncSessionCoins(player, stats.Coins, stats.Kills)
 
 	Remotes.Get("HUDUpdate"):FireClient(player, {
 		Coins = stats.Coins,
@@ -380,6 +398,7 @@ function GameLoop.SpendCoins(player: Player, amount: number): boolean
 		return false
 	end
 	stats.Coins -= amount
+	syncSessionCoins(player, stats.Coins, stats.Kills)
 	Remotes.Get("HUDUpdate"):FireClient(player, {
 		Coins = stats.Coins,
 		Kills = stats.Kills,

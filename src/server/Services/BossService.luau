@@ -648,6 +648,25 @@ local function spawnArchonBoss()
 					plr:SetAttribute("DefeatedArchonBoss", true)
 					GameLoop.AddCoins(plr, COIN_REWARD)
 					ProgressionService.AddXP(plr, 800)
+					local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
+					local getFn = api and api:FindFirstChild("GetData")
+					local saveFn = api and api:FindFirstChild("ForceSave")
+					if getFn and getFn:IsA("BindableFunction") then
+						local data = getFn:Invoke(plr)
+						if type(data) == "table" then
+							data.DefeatedArchonBoss = true
+							if type(data.Materials) == "table" then
+								data.Materials.NucleoIwia = (tonumber(data.Materials.NucleoIwia) or 0) + 1
+							end
+						end
+					end
+					if saveFn and saveFn:IsA("BindableFunction") then
+						task.spawn(function() saveFn:Invoke(plr) end)
+					end
+					Remotes.Get("VendorNotify"):FireClient(plr, {
+						Text = "¡IWIA DERROTADO! +1 Núcleo de Iwia | +800 XP | +1000 Monedas",
+						Success = true,
+					})
 				end
 			end
 

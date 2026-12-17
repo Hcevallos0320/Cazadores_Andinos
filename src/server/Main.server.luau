@@ -21,6 +21,7 @@ local QuestService = require(script.Parent:WaitForChild("Services"):WaitForChild
 local PlayerDataService = require(script.Parent:WaitForChild("Services"):WaitForChild("PlayerDataService"))
 local IncaGuardianService = require(script.Parent:WaitForChild("Services"):WaitForChild("IncaGuardianService"))
 local DoorDialogueService = require(script.Parent:WaitForChild("Services"):WaitForChild("DoorDialogueService"))
+local ChimborazoGuardianService = require(script.Parent:WaitForChild("Services"):WaitForChild("ChimborazoGuardianService"))
 
 print("=== [Cazadores Andinos] Iniciando Escena Base Blindada ===")
 
@@ -63,6 +64,7 @@ safeRun("ProgressionService.Init", ProgressionService.Init)
 safeRun("MiniBossService.Init", MiniBossService.Init)
 safeRun("EliteEnemyService.Init", EliteEnemyService.Init)
 safeRun("IncaGuardianService.Init", IncaGuardianService.Init)
+safeRun("ChimborazoGuardianService.Init", ChimborazoGuardianService.Init)
 safeRun("QuestService.Init", QuestService.Init)
 safeRun("DoorDialogueService.Init", DoorDialogueService.Init)
 safeRun("PlayerDataService.Init", PlayerDataService.Init)
@@ -72,18 +74,27 @@ safeRun("BasilicaPortalService.Init", BasilicaPortalService.Init)
 local function onPlayerAdded(player: Player)
 	GameLoop.InitPlayer(player)
 	ProgressionService.InitPlayer(player)
-	task.spawn(PlayerDataService.LoadPlayer, player)
 
-	player.CharacterAdded:Connect(function()
-		task.wait(0.15)
-		CombatService.GiveHunterSword(player)
+	-- Cargar datos desde DataStoreManager/PlayerDataAPI y restaurar equipamiento + pociones
+	task.spawn(function()
+		PlayerDataService.LoadPlayer(player)
+		if not player.Parent then
+			return
+		end
+		if player.Character then
+			CombatService.ApplyEquippedLoadout(player)
+			VendorService.RestoreSavedPotions(player)
+		end
 	end)
 
-	if player.Character then
-		task.defer(function()
-			CombatService.GiveHunterSword(player)
-		end)
-	end
+	player.CharacterAdded:Connect(function()
+		task.wait(0.2)
+		if not player.Parent then
+			return
+		end
+		CombatService.ApplyEquippedLoadout(player)
+		VendorService.RestoreSavedPotions(player)
+	end)
 end
 
 Players.PlayerAdded:Connect(onPlayerAdded)

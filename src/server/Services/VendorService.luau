@@ -5,6 +5,7 @@
 
 local CollectionService = game:GetService("CollectionService")
 local Debris = game:GetService("Debris")
+local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -12,16 +13,26 @@ local Workspace = game:GetService("Workspace")
 
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local ProceduralAnimator = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ProceduralAnimator"))
+local WeaponConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponConfig"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
+local CombatService = require(script.Parent.Parent:WaitForChild("CombatService"))
 local ProgressionService = require(script.Parent:WaitForChild("ProgressionService"))
+local PlayerDataService = require(script.Parent:WaitForChild("PlayerDataService"))
 
 export type ShopItem = {
 	Id: string,
 	Name: string,
 	Description: string,
+	Substats: string?,
+	Rarity: string?,
+	IsRobux: boolean?,
+	GamepassId: number?,
 	Price: number,
 	Category: string,
 	Color: { number },
+	WeaponId: string?,
+	ArmorId: string?,
+	MaterialCost: { [string]: number }?,
 }
 
 type AnimatedVendor = {
@@ -76,7 +87,7 @@ local CATALOG: { [string]: { ShopItem } } = {
 		{
 			Id = "blessed_edge",
 			Name = "Filo Consagrado (Mejora)",
-			Description = "+15% daño permanente con tu Espada del Cazador.",
+			Description = "+15% daño permanente con cualquier arma equipada.",
 			Price = 80,
 			Category = "Weapons",
 			Color = { 210, 180, 95 },
@@ -108,13 +119,43 @@ local CATALOG: { [string]: { ShopItem } } = {
 		{
 			Id = "skill_R",
 			Name = "[R] Furia del Volcán (Habilidad)",
-			Description = "Espada en fuego volcánico 8 s (+35% daño). Compra o sube hasta Nvl 5.",
+			Description = "Arma en fuego volcánico 8 s (+35% daño). Compra o sube hasta Nvl 5.",
 			Price = 200,
 			Category = "Weapons",
 			Color = { 255, 85, 25 },
 		},
 	},
 	Shields = {
+		{
+			Id = "armor_ArmaduraBasilica",
+			Name = "Forjar: Armadura de la Basílica (+40 HP, +6% Def)",
+			Description = "Requiere 200 monedas + 3 Esencia Aya Huma. Armadura permanente guardada en inventario.",
+			Price = 200,
+			Category = "Shields",
+			Color = { 145, 138, 128 },
+			ArmorId = "ArmaduraBasilica",
+			MaterialCost = { EsenciaAyaHuma = 3 },
+		},
+		{
+			Id = "armor_ArmaduraCotopaxi",
+			Name = "Forjar: Armadura del Cotopaxi (+85 HP, +12% Def)",
+			Description = "Requiere 380 monedas + 1 Velo de la Dama. Armadura volcánica permanente.",
+			Price = 380,
+			Category = "Shields",
+			Color = { 215, 78, 32 },
+			ArmorId = "ArmaduraCotopaxi",
+			MaterialCost = { VeloDama = 1 },
+		},
+		{
+			Id = "armor_ArmaduraAbismoIwia",
+			Name = "Forjar: Armadura del Abismo de Iwia (+140 HP, +18% Def)",
+			Description = "Requiere 650 monedas + 1 Núcleo de Iwia. Armadura legendaria definitiva.",
+			Price = 650,
+			Category = "Shields",
+			Color = { 240, 185, 58 },
+			ArmorId = "ArmaduraAbismoIwia",
+			MaterialCost = { NucleoIwia = 1 },
+		},
 		{
 			Id = "andean_buckler",
 			Name = "Escudo de Bronce Andino",
@@ -133,6 +174,54 @@ local CATALOG: { [string]: { ShopItem } } = {
 		},
 	},
 }
+
+local function formatMaterialCost(cost: { [string]: number }?): string
+	if not cost then
+		return ""
+	end
+	local labels: { [string]: string } = {
+		EsenciaAyaHuma = "Esencia Aya Huma",
+		VeloDama = "Velo Dama",
+		NucleoTunda = "Núcleo Tunda",
+		NucleoIwia = "Núcleo Iwia",
+	}
+	local parts: { string } = {}
+	for k, v in pairs(cost) do
+		table.insert(parts, string.format("%d %s", v, labels[k] or k))
+	end
+	table.sort(parts)
+	return " | Materiales: " .. table.concat(parts, ", ")
+end
+
+-- Inyectar automáticamente las 10 armas oficiales desde WeaponConfig al inicio del catálogo de Armas
+do
+	local weaponItems: { ShopItem } = {}
+	local testFree = WeaponConfig.TEST_MODE_FREE == true
+	for _, wDef in ipairs(WeaponConfig.GetOrderedList()) do
+		local c = if wDef.IsRobux then WeaponConfig.RARITY_COLORS.Celestial
+			else (WeaponConfig.RARITY_COLORS[wDef.Rarity] or Color3.fromRGB(205, 165, 85))
+		local matText = if testFree then " | [MODO PRUEBA: GRATIS]" else formatMaterialCost(wDef.MaterialCost)
+		local desc = wDef.Description .. matText
+		table.insert(weaponItems, {
+			Id = "weapon_" .. wDef.Id,
+			Name = string.format("%s (Daño %d)", wDef.DisplayName, wDef.Damage),
+			Description = desc,
+			Substats = wDef.SubstatSummary,
+			Rarity = wDef.Rarity,
+			IsRobux = wDef.IsRobux,
+			GamepassId = if testFree then 0 else wDef.GamepassId,
+			Price = if testFree then 0 else wDef.Price,
+			Category = "Weapons",
+			Color = { math.floor(c.R * 255), math.floor(c.G * 255), math.floor(c.B * 255) },
+			WeaponId = wDef.Id,
+			MaterialCost = if testFree then nil else wDef.MaterialCost,
+		})
+	end
+	for _, extra in ipairs(CATALOG.Weapons) do
+		table.insert(weaponItems, extra)
+	end
+	CATALOG.Weapons = weaponItems
+end
 
 local function findItemById(itemId: string): ShopItem?
 	for _, list in pairs(CATALOG) do
@@ -278,10 +367,45 @@ local function giveConsumablePotion(player: Player, itemId: string, toolName: st
 			})
 		end
 
+		PlayerDataService.AddPotion(player, itemId, -1)
 		tool:Destroy()
 	end)
 
 	tool.Parent = backpack
+end
+
+function VendorService.RestoreSavedPotions(player: Player)
+	local data = PlayerDataService.GetData(player)
+	if not data or type(data.Potions) ~= "table" then
+		return
+	end
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	if not backpack then
+		return
+	end
+	local potionDefs = {
+		{ Id = "minor_heal", Name = "Poción de Curación Menor", Color = Color3.fromRGB(230, 50, 50) },
+		{ Id = "andean_fury", Name = "Elixir de Furia Andina", Color = Color3.fromRGB(240, 165, 43) },
+	}
+	for _, pDef in ipairs(potionDefs) do
+		local savedCount = math.clamp(math.floor(tonumber(data.Potions[pDef.Id]) or 0), 0, 10)
+		local existingCount = 0
+		for _, t in ipairs(backpack:GetChildren()) do
+			if t:IsA("Tool") and t.Name == pDef.Name then
+				existingCount += 1
+			end
+		end
+		if player.Character then
+			for _, t in ipairs(player.Character:GetChildren()) do
+				if t:IsA("Tool") and t.Name == pDef.Name then
+					existingCount += 1
+				end
+			end
+		end
+		for _ = existingCount + 1, savedCount do
+			giveConsumablePotion(player, pDef.Id, pDef.Name, pDef.Color)
+		end
+	end
 end
 
 local function handlePurchase(player: Player, rawItemId: unknown)
@@ -294,12 +418,56 @@ local function handlePurchase(player: Player, rawItemId: unknown)
 	if rawItemId == "skill_Q" or rawItemId == "skill_E" or rawItemId == "skill_R" then
 		local skillKey = string.sub(rawItemId, 7, 7)
 		local ok, msg = ProgressionService.BuyOrUpgradeSkill(player, skillKey, false)
+		if ok then
+			task.spawn(PlayerDataService.ForceSave, player)
+		end
 		notify:FireClient(player, { Text = msg, Success = ok })
 		return
 	end
 
 	local item = findItemById(rawItemId)
 	if not item then
+		return
+	end
+
+	-- Si el jugador ya posee esta arma o armadura, equiparla directo sin cobrar de nuevo
+	if item.WeaponId and PlayerDataService.OwnsWeapon(player, item.WeaponId) then
+		PlayerDataService.EquipWeapon(player, item.WeaponId)
+		CombatService.ApplyEquippedLoadout(player)
+		task.spawn(PlayerDataService.ForceSave, player)
+		notify:FireClient(player, { Text = "Arma equipada: " .. item.Name, Success = true })
+		return
+	end
+	if item.ArmorId and PlayerDataService.OwnsArmor(player, item.ArmorId) then
+		PlayerDataService.EquipArmor(player, item.ArmorId)
+		CombatService.ApplyEquippedLoadout(player)
+		task.spawn(PlayerDataService.ForceSave, player)
+		notify:FireClient(player, { Text = "Armadura equipada: " .. item.Name, Success = true })
+		return
+	end
+
+	-- Armas Premium ROBUX con Gamepass configurado (> 0)
+	if item.WeaponId and item.IsRobux and item.GamepassId and item.GamepassId > 0 then
+		local okPass, ownsPass = pcall(function()
+			return MarketplaceService:UserOwnsGamePassAsync(player.UserId, item.GamepassId :: number)
+		end)
+		if okPass and ownsPass then
+			PlayerDataService.GrantWeapon(player, item.WeaponId, true)
+			CombatService.ApplyEquippedLoadout(player)
+			task.spawn(PlayerDataService.ForceSave, player)
+			notify:FireClient(player, { Text = "¡Arma Celestial equipada: " .. item.Name .. "!", Success = true })
+		else
+			MarketplaceService:PromptGamePassPurchase(player, item.GamepassId :: number)
+		end
+		return
+	end
+
+	-- Verificar Materiales requeridos en SessionData (PlayerDataAPI.GetData) antes de descontar monedas
+	if item.MaterialCost and not PlayerDataService.HasMaterials(player, item.MaterialCost) then
+		notify:FireClient(player, {
+			Text = "Materiales insuficientes para forjar " .. item.Name .. ". Revisa tu Inventario [I].",
+			Success = false,
+		})
 		return
 	end
 
@@ -311,25 +479,53 @@ local function handlePurchase(player: Player, rawItemId: unknown)
 		return
 	end
 
-	local char = player.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if item.MaterialCost then
+		PlayerDataService.ConsumeMaterials(player, item.MaterialCost)
+	end
 
-	if item.Id == "minor_heal" then
+	local char = player.Character
+
+	if item.WeaponId then
+		PlayerDataService.GrantWeapon(player, item.WeaponId, true)
+		CombatService.ApplyEquippedLoadout(player)
+		task.spawn(PlayerDataService.ForceSave, player)
+		if char then
+			emitPotionBurst(char, Color3.fromRGB(255, 215, 95), Color3.fromRGB(255, 125, 45))
+		end
+		notify:FireClient(player, {
+			Text = "¡Arma forjada y equipada: " .. item.Name .. "! (Guardada en tu cuenta)",
+			Success = true,
+		})
+	elseif item.ArmorId then
+		PlayerDataService.GrantArmor(player, item.ArmorId, true)
+		CombatService.ApplyEquippedLoadout(player)
+		task.spawn(PlayerDataService.ForceSave, player)
+		if char then
+			emitPotionBurst(char, Color3.fromRGB(215, 190, 110), Color3.fromRGB(130, 225, 255))
+		end
+		notify:FireClient(player, {
+			Text = "¡Armadura forjada y equipada: " .. item.Name .. "! (Guardada en tu cuenta)",
+			Success = true,
+		})
+	elseif item.Id == "minor_heal" then
+		PlayerDataService.AddPotion(player, item.Id, 1)
 		giveConsumablePotion(player, item.Id, item.Name, Color3.fromRGB(230, 50, 50))
 		notify:FireClient(player, {
-			Text = "Compraste Poción de Curación Menor (en tu inventario).",
+			Text = "Compraste Poción de Curación Menor (guardada en tu inventario).",
 			Success = true,
 		})
 	elseif item.Id == "andean_fury" then
+		PlayerDataService.AddPotion(player, item.Id, 1)
 		giveConsumablePotion(player, item.Id, item.Name, Color3.fromRGB(240, 165, 43))
 		notify:FireClient(player, {
-			Text = "Compraste Elixir de Furia Andina (en tu inventario).",
+			Text = "Compraste Elixir de Furia Andina (guardado en tu inventario).",
 			Success = true,
 		})
 	elseif item.Id == "blessed_edge" then
 		local cur = player:GetAttribute("WeaponDamageMult")
 		local nextMult = (type(cur) == "number" and cur or 1.0) + 0.15
 		player:SetAttribute("WeaponDamageMult", nextMult)
+		task.spawn(PlayerDataService.ForceSave, player)
 		if char then
 			emitPotionBurst(char, Color3.fromRGB(255, 225, 110), Color3.fromRGB(255, 255, 255))
 		end
@@ -352,6 +548,7 @@ local function handlePurchase(player: Player, rawItemId: unknown)
 		local totalBonus = (type(curBonus) == "number" and curBonus or 0) + bonus
 		player:SetAttribute("ShieldMaxHPBonus", totalBonus)
 		ProgressionService.RefreshCharacterStats(player, false)
+		task.spawn(PlayerDataService.ForceSave, player)
 		if char then
 			emitPotionBurst(char, Color3.fromRGB(220, 185, 95), Color3.fromRGB(120, 240, 150))
 		end
@@ -552,11 +749,37 @@ local function registerVendorModel(model: Model)
 		prompt.Triggered:Connect(function(player: Player)
 			ProceduralAnimator.TriggerVendorGreet(model)
 			local stats = GameLoop.GetStats(player)
+			local eqWeapon = tostring(player:GetAttribute("EquippedWeapon") or "EstoqueColonial")
+			local eqArmor = tostring(player:GetAttribute("EquippedArmor") or "PeregrinoParamo")
+			local enriched: { any } = {}
+			for _, it in ipairs(CATALOG[vendorType]) do
+				local owned = false
+				local equipped = false
+				if it.WeaponId then
+					owned = PlayerDataService.OwnsWeapon(player, it.WeaponId)
+					equipped = (eqWeapon == it.WeaponId)
+				elseif it.ArmorId then
+					owned = PlayerDataService.OwnsArmor(player, it.ArmorId)
+					equipped = (eqArmor == it.ArmorId)
+				end
+				table.insert(enriched, {
+					Id = it.Id,
+					Name = it.Name,
+					Description = it.Description,
+					Substats = it.Substats,
+					Rarity = it.Rarity,
+					IsRobux = it.IsRobux,
+					Owned = owned,
+					Equipped = equipped,
+					Price = it.Price,
+					Color = it.Color,
+				})
+			end
 			Remotes.Get("VendorOpen"):FireClient(player, {
 				VendorType = vendorType,
 				Title = info.Title,
 				Coins = stats.Coins,
-				Items = CATALOG[vendorType],
+				Items = enriched,
 			})
 		end)
 	end
@@ -622,6 +845,51 @@ function VendorService.Init()
 
 	Remotes.Get("VendorPurchase").OnServerEvent:Connect(function(player: Player, itemId: unknown)
 		handlePurchase(player, itemId)
+	end)
+
+	-- Desbloqueo automático al completar compra de Gamepass ROBUX (San Miguel / Virgen Apocalíptica)
+	MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player: Player, passId: number, wasPurchased: boolean)
+		if not wasPurchased or passId <= 0 then
+			return
+		end
+		for _, wDef in pairs(WeaponConfig.WEAPONS) do
+			if wDef.IsRobux and wDef.GamepassId == passId then
+				PlayerDataService.GrantWeapon(player, wDef.Id, true)
+				CombatService.ApplyEquippedLoadout(player)
+				task.spawn(PlayerDataService.ForceSave, player)
+				Remotes.Get("VendorNotify"):FireClient(player, {
+					Text = "¡Arma Celestial desbloqueada y equipada: " .. wDef.DisplayName .. "!",
+					Success = true,
+				})
+				break
+			end
+		end
+	end)
+
+	-- Equipar armas/armaduras guardadas desde el panel de Inventario [I]
+	Remotes.Get("EquipItem").OnServerEvent:Connect(function(player: Player, payload: unknown)
+		if type(payload) ~= "table" then
+			return
+		end
+		local kind = (payload :: any).Kind
+		local itemId = (payload :: any).ItemId
+		if type(kind) ~= "string" or type(itemId) ~= "string" then
+			return
+		end
+		local ok = false
+		if kind == "Weapon" then
+			ok = PlayerDataService.EquipWeapon(player, itemId)
+		elseif kind == "Armor" then
+			ok = PlayerDataService.EquipArmor(player, itemId)
+		end
+		if ok then
+			CombatService.ApplyEquippedLoadout(player)
+			task.spawn(PlayerDataService.ForceSave, player)
+			Remotes.Get("VendorNotify"):FireClient(player, {
+				Text = "Equipado y guardado: " .. itemId,
+				Success = true,
+			})
+		end
 	end)
 end
 

@@ -160,11 +160,44 @@ local function spawnCantunaInPlaza()
 				setQuestState(player, q.Id, "Completed")
 				ProgressionService.AddXP(player, q.XPReward)
 				GameLoop.AddCoins(player, q.CoinReward)
+				-- Guardar misión completada en SessionData.CompletedQuests + ForceSave
+				local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
+				local getFn = api and api:FindFirstChild("GetData")
+				local commitFn = api and api:FindFirstChild("CommitData")
+				local saveFn = api and api:FindFirstChild("ForceSave")
+				if getFn and getFn:IsA("BindableFunction") then
+					local data = getFn:Invoke(player)
+					if type(data) == "table" then
+						if type(data.CompletedQuests) ~= "table" then data.CompletedQuests = {} end
+						local exists = false
+						for _, id in ipairs(data.CompletedQuests) do
+							if id == q.Id then exists = true; break end
+						end
+						if not exists then table.insert(data.CompletedQuests, q.Id) end
+						if type(data.Quests) ~= "table" then data.Quests = {} end
+						data.Quests[q.Id] = "Completed"
+						-- Recompensa Legendaria de Cantuña: Filo del Pacto de Cantuña
+						if type(data.OwnedWeapons) ~= "table" then data.OwnedWeapons = { "EstoqueColonial" } end
+						local hasPacto = false
+						for _, wid in ipairs(data.OwnedWeapons) do
+							if wid == "FiloPactoCantuna" then hasPacto = true; break end
+						end
+						if not hasPacto then
+							table.insert(data.OwnedWeapons, "FiloPactoCantuna")
+						end
+						if commitFn and commitFn:IsA("BindableFunction") then
+							commitFn:Invoke(player, data)
+						end
+					end
+				end
+				if saveFn and saveFn:IsA("BindableFunction") then
+					task.spawn(function() saveFn:Invoke(player) end)
+				end
 				Remotes.Get("QuestDialog"):FireClient(player, {
 					Speaker = "CANTUÑA",
 					Title = q.Title .. " — COMPLETADA",
 					Text = q.CompleteText,
-					RewardText = string.format("+%d XP   |   +%d Monedas", q.XPReward, q.CoinReward),
+					RewardText = string.format("+%d XP  |  +%d Monedas  |  Filo del Pacto de Cantuña", q.XPReward, q.CoinReward),
 					ButtonText = "Aceptar Recompensa",
 				})
 			else

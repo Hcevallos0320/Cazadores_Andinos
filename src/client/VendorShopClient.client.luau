@@ -19,11 +19,11 @@ gui.Name = "VendorShopUI"
 gui.ResetOnSpawn = false
 gui.Parent = playerGui
 
--- Ventana modal centrada
+-- Ventana modal centrada (ampliada para mostrar rareza y subestadísticas de las 10 armas)
 local window = Instance.new("Frame")
 window.Name = "ShopModal"
-window.Size = UDim2.new(0, 460, 0, 340)
-window.Position = UDim2.new(0.5, -230, 0.5, -170)
+window.Size = UDim2.new(0, 560, 0, 420)
+window.Position = UDim2.new(0.5, -280, 0.5, -210)
 window.BackgroundColor3 = Color3.fromRGB(18, 16, 22)
 window.BackgroundTransparency = 0.06
 window.BorderSizePixel = 0
@@ -123,8 +123,20 @@ type ItemPayload = {
 	Id: string,
 	Name: string,
 	Description: string,
+	Substats: string?,
+	Rarity: string?,
+	IsRobux: boolean?,
+	Owned: boolean?,
+	Equipped: boolean?,
 	Price: number,
 	Color: { number }?,
+}
+
+local RARITY_META: { [string]: { Label: string, Color: Color3 } } = {
+	Common = { Label = "COMÚN", Color = Color3.fromRGB(165, 170, 182) },
+	Rare = { Label = "RARA", Color = Color3.fromRGB(145, 118, 245) },
+	Legendary = { Label = "LEGENDARIA", Color = Color3.fromRGB(248, 198, 65) },
+	Celestial = { Label = "✦ ROBUX / CELESTIAL", Color = Color3.fromRGB(120, 226, 255) },
 }
 
 vendorOpenRemote.OnClientEvent:Connect(function(payload: { Title: string, Items: { ItemPayload } })
@@ -140,9 +152,10 @@ vendorOpenRemote.OnClientEvent:Connect(function(payload: { Title: string, Items:
 	end
 
 	for _, item in ipairs(payload.Items) do
+		local hasSubstats = (type(item.Substats) == "string" and item.Substats ~= "")
 		local card = Instance.new("Frame")
-		card.Size = UDim2.new(1, -6, 0, 84)
-		card.BackgroundColor3 = Color3.fromRGB(28, 25, 34)
+		card.Size = UDim2.new(1, -6, 0, if hasSubstats then 104 else 84)
+		card.BackgroundColor3 = if item.IsRobux then Color3.fromRGB(24, 26, 40) else Color3.fromRGB(28, 25, 34)
 		card.BorderSizePixel = 0
 		card.Parent = listFrame
 
@@ -150,9 +163,22 @@ vendorOpenRemote.OnClientEvent:Connect(function(payload: { Title: string, Items:
 		cardCorner.CornerRadius = UDim.new(0, 8)
 		cardCorner.Parent = card
 
+		local rarityKey = if item.IsRobux then "Celestial" else (item.Rarity or "")
+		local rMeta = RARITY_META[rarityKey]
+
 		local accentCol = Color3.fromRGB(205, 165, 85)
-		if item.Color and #item.Color == 3 then
+		if rMeta then
+			accentCol = rMeta.Color
+		elseif item.Color and #item.Color == 3 then
 			accentCol = Color3.fromRGB(item.Color[1], item.Color[2], item.Color[3])
+		end
+
+		if item.IsRobux or item.Rarity == "Legendary" then
+			local cStroke = Instance.new("UIStroke")
+			cStroke.Color = accentCol
+			cStroke.Thickness = if item.IsRobux then 1.5 else 1.0
+			cStroke.Transparency = 0.35
+			cStroke.Parent = card
 		end
 
 		local badge = Instance.new("Frame")
@@ -166,38 +192,66 @@ vendorOpenRemote.OnClientEvent:Connect(function(payload: { Title: string, Items:
 		bCorner.CornerRadius = UDim.new(0, 4)
 		bCorner.Parent = badge
 
+		local namePrefix = if rMeta then ("[" .. rMeta.Label .. "] ") else ""
 		local nameLbl = Instance.new("TextLabel")
-		nameLbl.Size = UDim2.new(1, -145, 0, 24)
-		nameLbl.Position = UDim2.new(0, 28, 0, 10)
+		nameLbl.Size = UDim2.new(1, -158, 0, 22)
+		nameLbl.Position = UDim2.new(0, 26, 0, 8)
 		nameLbl.BackgroundTransparency = 1
 		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
-		nameLbl.Font = Enum.Font.GothamBold
-		nameLbl.TextSize = 15
-		nameLbl.TextColor3 = Color3.fromRGB(250, 244, 232)
-		nameLbl.Text = item.Name
+		nameLbl.Font = Enum.Font.GothamBlack
+		nameLbl.TextSize = 14
+		nameLbl.TextColor3 = if rMeta then accentCol else Color3.fromRGB(250, 244, 232)
+		nameLbl.Text = namePrefix .. item.Name
 		nameLbl.Parent = card
 
+		if hasSubstats and item.Substats then
+			local subLbl = Instance.new("TextLabel")
+			subLbl.Size = UDim2.new(1, -158, 0, 20)
+			subLbl.Position = UDim2.new(0, 26, 0, 31)
+			subLbl.BackgroundTransparency = 1
+			subLbl.TextXAlignment = Enum.TextXAlignment.Left
+			subLbl.Font = Enum.Font.GothamBold
+			subLbl.TextSize = 11
+			subLbl.TextColor3 = Color3.fromRGB(255, 228, 130)
+			subLbl.Text = item.Substats
+			subLbl.Parent = card
+		end
+
 		local descLbl = Instance.new("TextLabel")
-		descLbl.Size = UDim2.new(1, -145, 0, 38)
-		descLbl.Position = UDim2.new(0, 28, 0, 34)
+		descLbl.Size = UDim2.new(1, -158, 0, 42)
+		descLbl.Position = UDim2.new(0, 26, 0, if hasSubstats then 52 else 34)
 		descLbl.BackgroundTransparency = 1
 		descLbl.TextXAlignment = Enum.TextXAlignment.Left
 		descLbl.TextYAlignment = Enum.TextYAlignment.Top
 		descLbl.TextWrapped = true
 		descLbl.Font = Enum.Font.Gotham
-		descLbl.TextSize = 12
+		descLbl.TextSize = 11
 		descLbl.TextColor3 = Color3.fromRGB(195, 190, 185)
 		descLbl.Text = item.Description
 		descLbl.Parent = card
 
 		local buyBtn = Instance.new("TextButton")
-		buyBtn.Size = UDim2.new(0, 104, 0, 38)
-		buyBtn.Position = UDim2.new(1, -116, 0.5, -19)
-		buyBtn.BackgroundColor3 = Color3.fromRGB(165, 120, 42)
+		buyBtn.Size = UDim2.new(0, 120, 0, 38)
+		buyBtn.Position = UDim2.new(1, -132, 0.5, -19)
 		buyBtn.Font = Enum.Font.GothamBold
-		buyBtn.TextSize = 13
+		buyBtn.TextSize = 12
 		buyBtn.TextColor3 = Color3.fromRGB(255, 250, 235)
-		buyBtn.Text = string.format("%d Monedas", item.Price)
+		if item.Equipped then
+			buyBtn.BackgroundColor3 = Color3.fromRGB(58, 118, 62)
+			buyBtn.Text = "EQUIPADA"
+		elseif item.Owned then
+			buyBtn.BackgroundColor3 = Color3.fromRGB(62, 102, 152)
+			buyBtn.Text = "Equipar"
+		elseif item.Price == 0 then
+			buyBtn.BackgroundColor3 = if item.IsRobux then Color3.fromRGB(45, 132, 185) else Color3.fromRGB(85, 128, 72)
+			buyBtn.Text = if item.IsRobux then "✦ Gratis (Prueba)" else "Gratis / Equipar"
+		elseif item.IsRobux then
+			buyBtn.BackgroundColor3 = Color3.fromRGB(45, 132, 185)
+			buyBtn.Text = string.format("✦ %d / ROBUX", item.Price)
+		else
+			buyBtn.BackgroundColor3 = Color3.fromRGB(165, 120, 42)
+			buyBtn.Text = string.format("%d Monedas", item.Price)
+		end
 		buyBtn.Parent = card
 
 		local btnCorner = Instance.new("UICorner")
