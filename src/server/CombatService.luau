@@ -34,6 +34,8 @@ type PlayerCombatState = {
 	CelestialType: ("ArchangelFire" | "ApocalypticStar")?,
 	CelestialModeName: string?,
 	CelestialSwingHits: number,
+	SolarStrikeCounter: number,
+	LastLeechTime: number,
 }
 
 type EnemyStatus = {
@@ -78,6 +80,8 @@ local function getState(player: Player): PlayerCombatState
 			CelestialType = nil,
 			CelestialModeName = nil,
 			CelestialSwingHits = 0,
+			SolarStrikeCounter = 0,
+			LastLeechTime = 0,
 		}
 		states[player] = st
 	end
@@ -680,7 +684,7 @@ end
 -- ============================================================================
 -- RESOLUCIÓN DE GOLPE ENTRANTE (I-FRAMES, PARRY, HYPERARMOR, BLOQUEO, DEFENSA)
 -- ============================================================================
-function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model, rawDamage: number): boolean
+function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model, rawDamage: number, unblockable: boolean?): boolean
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -702,8 +706,23 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		return false
 	end
 
-	-- 2. Bloqueo Perfecto / Parry (ventana de 0.28s) -> 0% daño + Aturde 1.4s + Riposte + 2 Combo
-	if st.IsBlocking and (now - st.BlockStartTime) <= PARRY_WINDOW then
+	local eqArmor = player:GetAttribute("EquippedArmor")
+	local eqShield = player:GetAttribute("EquippedShield")
+	local parryWindow = PARRY_WINDOW
+	local blockReduction = 0.70
+	if eqShield == "EgidaBasilica" then
+		parryWindow = 0.35
+		blockReduction = 0.85
+	elseif eqShield == "EscudoBronceAndino" then
+		parryWindow = 0.30
+		blockReduction = 0.78
+	end
+	if eqArmor == "Armor_08_ConquistadorReal" then
+		parryWindow += 0.05
+	end
+
+	-- 2. Bloqueo Perfecto / Parry (deshabilitado si el ataque es imbloqueable)
+	if not unblockable and st.IsBlocking and (now - st.BlockStartTime) <= parryWindow then
 		demonModel:SetAttribute("StunUntil", now + 1.4)
 		ProceduralAnimator.TriggerParryStun(demonModel, 1.4)
 		local demonHum = demonModel:FindFirstChildOfClass("Humanoid")
@@ -711,6 +730,10 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 
 		local wDef = getEquippedWeaponDef(player)
 		local riposteDmg = math.floor(wDef.Damage * 1.45 + 0.5)
+		if eqArmor == "Armor_08_ConquistadorReal" then
+			riposteDmg = math.floor(riposteDmg * 1.15 + 0.5)
+			ProgressionService.RestoreStamina(player, 18)
+		end
 		if st.CelestialActive then
 			riposteDmg = math.floor(riposteDmg * 1.25 + 0.5)
 		end
@@ -752,9 +775,9 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 	end
 	local effectiveDamage = math.max(1, math.floor(rawDamage * (1 - defReduction) + 0.5))
 
-	-- 3. Bloqueo normal -> Reduce 70% del daño
-	if st.IsBlocking then
-		local reduced = math.max(1, math.floor(effectiveDamage * 0.30 + 0.5))
+	-- 3. Bloqueo normal (deshabilitado si el ataque es imbloqueable -> rompe guardia)
+	if st.IsBlocking and not unblockable then
+		local reduced = math.max(1, math.floor(effectiveDamage * (1 - blockReduction) + 0.5))
 		hum:TakeDamage(reduced)
 		createImpactBurst(root.Position + root.CFrame.LookVector * 2.0, Color3.fromRGB(180, 220, 255), Color3.fromRGB(255, 255, 255), 10, 0.8)
 		Remotes.Get("CombatFeedback"):FireClient(player, {
@@ -766,10 +789,27 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		return hum.Health <= 0
 	end
 
-	-- 4. Golpe recibido (HyperArmor no rompe el combo)
+	-- 4. Golpe recibido (HyperArmor no rompe el combo; Imbloqueable rompe guardia)
+	if unblockable == true and st.IsBlocking then
+		st.IsBlocking = false
+		createImpactBurst(root.Position + Vector3.new(0, 1.5, 0), Color3.fromRGB(255, 45, 35), Color3.fromRGB(255, 165, 45), 20, 1.0)
+		Remotes.Get("CombatFeedback"):FireClient(player, {
+			Position = root.Position + Vector3.new(0, 3.2, 0),
+			Damage = effectiveDamage,
+			IsCrit = true,
+			Label = string.format("¡GUARDIA ROTA! -%d", effectiveDamage),
+		})
+	elseif unblockable == true then
+		Remotes.Get("CombatFeedback"):FireClient(player, {
+			Position = root.Position + Vector3.new(0, 3.0, 0),
+			Damage = effectiveDamage,
+			IsCrit = true,
+			Label = string.format("¡IMBLOQUEABLE! -%d", effectiveDamage),
+		})
+	end
 	if not hasHyperArmor then
 		CombatService.ResetCombo(player)
-	else
+	elseif not unblockable then
 		Remotes.Get("CombatFeedback"):FireClient(player, {
 			Position = root.Position + Vector3.new(0, 3.0, 0),
 			Damage = effectiveDamage,
@@ -1021,7 +1061,7 @@ function CombatService.ApplyEquippedLoadout(player: Player)
 		end
 		local assets = ReplicatedStorage:FindFirstChild("Assets")
 		local armorsFolder = assets and assets:FindFirstChild("Armors")
-		local armorTpl = armorsFolder and armorsFolder:FindFirstChild(armorId)
+		local armorTpl = if string.sub(armorId, 1, 6) == "Armor_" then nil else (armorsFolder and armorsFolder:FindFirstChild(armorId))
 		local upperTorso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
 		if armorTpl and armorTpl:IsA("Model") and upperTorso and upperTorso:IsA("BasePart") then
 			local clone = armorTpl:Clone()
@@ -1229,9 +1269,29 @@ function CombatService.PerformAttack(player: Player, rawComboStep: unknown)
 					dmgFloat *= permBonus
 				end
 
+				local eqArmor = player:GetAttribute("EquippedArmor")
+				if eqArmor == "Armor_09_SincretismoDemoniaco" and humanoid.MaxHealth > 0 and (humanoid.Health / humanoid.MaxHealth) < 0.40 then
+					dmgFloat *= 1.14
+				end
+
 				local dmg = math.max(1, math.floor(dmgFloat + 0.5))
 				enemyHum:TakeDamage(dmg)
 				CombatService.AddComboHit(player, 1)
+
+				if eqArmor == "Armor_09_SincretismoDemoniaco" and (now - st.LastLeechTime) >= 0.45 then
+					st.LastLeechTime = now
+					humanoid.Health = math.min(humanoid.MaxHealth, humanoid.Health + 2)
+				end
+				if eqArmor == "Armor_07_IntiReySol" then
+					st.SolarStrikeCounter += 1
+					if st.SolarStrikeCounter >= 5 then
+						st.SolarStrikeCounter = 0
+						createImpactBurst(enemyRoot.Position + Vector3.new(0, 2.2, 0), Color3.fromRGB(255, 225, 70), Color3.fromRGB(255, 135, 25), 24, 1.15)
+						if enemyHum.Health > 0 then
+							enemyHum:TakeDamage(10)
+						end
+					end
+				end
 
 				-- Substat: Robo de Vida (Filo del Pacto de Cantuña +5%)
 				if wDef.Lifesteal and wDef.Lifesteal > 0 and humanoid.Health < humanoid.MaxHealth then
@@ -1355,7 +1415,8 @@ function CombatService.Init()
 		local now = os.clock()
 
 		if action == "Dodge" then
-			if now - st.LastDodgeTime >= DODGE_COOLDOWN and ProgressionService.ConsumeStamina(player, 20) then
+			local dodgeCost = if player:GetAttribute("EquippedArmor") == "Armor_08_ConquistadorReal" then 17 else 20
+			if now - st.LastDodgeTime >= DODGE_COOLDOWN and ProgressionService.ConsumeStamina(player, dodgeCost) then
 				st.LastDodgeTime = now
 				st.DodgeIframeEnd = now + DODGE_IFRAMES
 			end

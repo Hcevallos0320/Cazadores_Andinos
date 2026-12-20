@@ -60,13 +60,15 @@ end
 local function computeMaxHP(player: Player, prog: PlayerProg): number
 	local shieldBonus = player:GetAttribute("ShieldMaxHPBonus")
 	local sBonus = if type(shieldBonus) == "number" and shieldBonus > 0 then shieldBonus else 0
-	local armorBonus = player:GetAttribute("ArmorMaxHPBonus")
+	local armorBonus = player:GetAttribute("ArmorMaxHPBonus") or player:GetAttribute("ArmorBonusHP")
 	local aBonus = if type(armorBonus) == "number" and armorBonus > 0 then armorBonus else 0
 	return 100 + prog.Stats.Vitality * 20 + sBonus + aBonus
 end
 
-local function computeMaxStamina(prog: PlayerProg): number
-	return 100 + prog.Stats.Stamina * 15
+local function computeMaxStamina(player: Player, prog: PlayerProg): number
+	local armorStam = player:GetAttribute("ArmorBonusStamina")
+	local aBonus = if type(armorStam) == "number" and armorStam > 0 then armorStam else 0
+	return 100 + prog.Stats.Stamina * 15 + aBonus
 end
 
 local function computeStaminaRegen(prog: PlayerProg): number
@@ -212,9 +214,24 @@ function ProgressionService.RefreshCharacterStats(player: Player, fullHeal: bool
 	if not prog then
 		return
 	end
-	prog.MaxStamina = computeMaxStamina(prog)
+	prog.MaxStamina = computeMaxStamina(player, prog)
 	prog.Stamina = math.min(prog.Stamina, prog.MaxStamina)
 	applyCharacterStats(player, prog, fullHeal)
+	syncToClient(player, prog)
+end
+
+function ProgressionService.GetLevel(player: Player): number
+	local prog = dataByPlayer[player]
+	return if prog then prog.Level else 1
+end
+
+function ProgressionService.RestoreStamina(player: Player, amount: number)
+	local prog = dataByPlayer[player]
+	if not prog or amount <= 0 then
+		return
+	end
+	prog.Stamina = math.min(prog.MaxStamina, prog.Stamina + amount)
+	player:SetAttribute("Stamina", math.floor(prog.Stamina))
 	syncToClient(player, prog)
 end
 
@@ -281,7 +298,7 @@ function ProgressionService.ApplySavedData(player: Player, saved: SavedProgressi
 		prog.Skills.E = math.clamp(math.floor(saved.Skills.E or 0), 0, 5)
 		prog.Skills.R = math.clamp(math.floor(saved.Skills.R or 0), 0, 5)
 	end
-	prog.MaxStamina = computeMaxStamina(prog)
+	prog.MaxStamina = computeMaxStamina(player, prog)
 	prog.Stamina = prog.MaxStamina
 	applyCharacterStats(player, prog, true)
 	syncToClient(player, prog)
@@ -290,9 +307,17 @@ end
 function ProgressionService.GetDefenseReduction(player: Player): number
 	local prog = dataByPlayer[player]
 	local statDef = if prog then prog.Stats.Defense * 0.025 else 0
-	local armorDefAttr = player:GetAttribute("ArmorDefenseBonus")
+	local armorDefAttr = player:GetAttribute("ArmorDefenseBonus") or player:GetAttribute("ArmorBonusDefense")
 	local armorDef = if type(armorDefAttr) == "number" and armorDefAttr > 0 then armorDefAttr else 0
-	return math.min(0.65, statDef + armorDef)
+	local lowHpDef = 0
+	if player:GetAttribute("EquippedArmor") == "Armor_09_SincretismoDemoniaco" then
+		local ch = player.Character
+		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+		if hum and hum.MaxHealth > 0 and (hum.Health / hum.MaxHealth) < 0.40 then
+			lowHpDef = 0.08
+		end
+	end
+	return math.min(0.72, statDef + armorDef + lowHpDef)
 end
 
 function ProgressionService.ConsumeStamina(player: Player, amount: number): boolean
@@ -323,13 +348,17 @@ function ProgressionService.AddXP(player: Player, amount: number)
 	if not prog or amount <= 0 then
 		return
 	end
-	prog.XP += amount
+	local finalXP = amount
+	if player:GetAttribute("EquippedArmor") == "Armor_08_ConquistadorReal" then
+		finalXP = math.floor(amount * 1.10 + 0.5)
+	end
+	prog.XP += finalXP
 	local leveledUp = false
 	while prog.XP >= xpRequired(prog.Level) do
 		prog.XP -= xpRequired(prog.Level)
 		prog.Level += 1
 		prog.StatPoints += 3
-		prog.MaxStamina = computeMaxStamina(prog)
+		prog.MaxStamina = computeMaxStamina(player, prog)
 		prog.Stamina = prog.MaxStamina
 		leveledUp = true
 	end
@@ -455,8 +484,13 @@ local function executeSkill(player: Player, rawKey: unknown)
 		return
 	end
 
-	local skillMult = 1 + prog.Stats.SkillPower * 0.08
-	local cdMult = math.max(0.65, 1 - prog.Stats.SkillPower * 0.03)
+	local armorSkillAttr = player:GetAttribute("ArmorBonusSkillDmg")
+	local armorSkillBonus = if type(armorSkillAttr) == "number" and armorSkillAttr > 0 then armorSkillAttr else 0
+	local armorCdrAttr = player:GetAttribute("ArmorSkillCDR")
+	local armorCdr = if type(armorCdrAttr) == "number" and armorCdrAttr > 0 then armorCdrAttr else 0
+
+	local skillMult = (1 + prog.Stats.SkillPower * 0.08) * (1 + armorSkillBonus)
+	local cdMult = math.max(0.58, (1 - prog.Stats.SkillPower * 0.03) * (1 - armorCdr))
 	local cd = meta.BaseCooldown * cdMult
 	prog.SkillCooldownEnd[key] = now + cd
 
@@ -581,7 +615,7 @@ function ProgressionService.Init()
 		if stat == "Vitality" then
 			applyCharacterStats(player, prog, false)
 		elseif stat == "Stamina" then
-			prog.MaxStamina = computeMaxStamina(prog)
+			prog.MaxStamina = computeMaxStamina(player, prog)
 			prog.Stamina = math.min(prog.MaxStamina, prog.Stamina + 15)
 		end
 		syncToClient(player, prog)

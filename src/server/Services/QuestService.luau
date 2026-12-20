@@ -10,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 local ProgressionService = require(script.Parent:WaitForChild("ProgressionService"))
+local ArmorService = require(script.Parent:WaitForChild("ArmorService"))
 
 local QuestService = {}
 
@@ -160,6 +161,7 @@ local function spawnCantunaInPlaza()
 				setQuestState(player, q.Id, "Completed")
 				ProgressionService.AddXP(player, q.XPReward)
 				GameLoop.AddCoins(player, q.CoinReward)
+				ArmorService.GrantUnlock(player, "Armor_02_GuerreroCaranqui")
 				-- Guardar misión completada en SessionData.CompletedQuests + ForceSave
 				local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
 				local getFn = api and api:FindFirstChild("GetData")

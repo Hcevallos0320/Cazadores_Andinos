@@ -435,8 +435,15 @@ local function spawnMiniBoss()
 				local ch = plr.Character
 				local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
 				if r and (r.Position - rig.HomeCF.Position).Magnitude <= LEASH_RADIUS then
+					plr:SetAttribute("DefeatedLaTunda", true)
 					GameLoop.AddCoins(plr, COIN_REWARD)
 					ProgressionService.AddXP(plr, XP_REWARD)
+					local okA, ArmorService = pcall(function()
+						return require(script.Parent:WaitForChild("ArmorService"))
+					end)
+					if okA and ArmorService then
+						ArmorService.GrantUnlock(plr, "Armor_05_InquisidorVoto")
+					end
 					local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
 					local getFn = api and api:FindFirstChild("GetData")
 					local saveFn = api and api:FindFirstChild("ForceSave")

@@ -31,6 +31,8 @@ local REMOTE_NAMES = {
 	"EquipItem",
 	"WeaponSwing",
 	"ZoneBanner",
+	"ArmorSync",
+	"ArmorAction",
 }
 
 local Remotes = {}
