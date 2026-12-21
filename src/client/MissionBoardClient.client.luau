@@ -190,17 +190,54 @@ topBottomBorder.ZIndex = 15
 topBottomBorder.Parent = topBar
 
 local titleLbl = Instance.new("TextLabel")
-titleLbl.Size = UDim2.new(0.8, 0, 1, -4)
+titleLbl.Size = UDim2.new(0.55, 0, 1, -4)
 titleLbl.Position = UDim2.new(0, 20, 0, 1)
 titleLbl.BackgroundTransparency = 1
 titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 titleLbl.Font = Enum.Font.Fondamento
-titleLbl.TextSize = 26
+titleLbl.TextSize = 24
 titleLbl.TextColor3 = Color3.fromRGB(255, 245, 212)
 titleLbl.Text = "TABLERO DE MISIONES — QUITO"
 titleLbl.ZIndex = 16
 titleLbl.Parent = topBar
 addTextStroke(titleLbl, 2.2)
+
+local resetTimerLbl = Instance.new("TextLabel")
+resetTimerLbl.Name = "DailyResetTimer"
+resetTimerLbl.Size = UDim2.new(0, 225, 0, 28)
+resetTimerLbl.Position = UDim2.new(1, -284, 0.5, -14)
+resetTimerLbl.BackgroundColor3 = Color3.fromRGB(22, 18, 28)
+resetTimerLbl.BackgroundTransparency = 0.15
+resetTimerLbl.BorderSizePixel = 0
+resetTimerLbl.Font = Enum.Font.FredokaOne
+resetTimerLbl.TextSize = 12
+resetTimerLbl.TextColor3 = Color3.fromRGB(255, 228, 128)
+resetTimerLbl.Text = "Nuevas misiones en: --:--:--"
+resetTimerLbl.ZIndex = 16
+resetTimerLbl.Parent = topBar
+Instance.new("UICorner", resetTimerLbl).CornerRadius = UDim.new(0, 7)
+addBorderStroke(resetTimerLbl, Color3.fromRGB(218, 172, 62), 1.3)
+addTextStroke(resetTimerLbl, 1.2)
+
+local lastKnownDaySeed = math.floor(os.time() / 86400)
+task.spawn(function()
+	while true do
+		local nowSec = os.time()
+		local rem = 86400 - (nowSec % 86400)
+		local hh = math.floor(rem / 3600)
+		local mm = math.floor((rem % 3600) / 60)
+		local ss = rem % 60
+		resetTimerLbl.Text = string.format("Nuevas misiones en: %02d:%02d:%02d", hh, mm, ss)
+		local curSeed = math.floor(nowSec / 86400)
+		if curSeed ~= lastKnownDaySeed then
+			lastKnownDaySeed = curSeed
+			if isBoardOpen then
+				Remotes.Get("MissionBoardAction"):FireServer({ Action = "Refresh" })
+			end
+		end
+		task.wait(1)
+	end
+end)
 
 local isBoardOpen = false
 local boardBlur = Lighting:FindFirstChild("MissionBoardBlur") :: BlurEffect?
@@ -487,12 +524,22 @@ local function renderMissionBoard(data: any)
 		end
 	end
 
+	local GRADE_COLORS: { [string]: Color3 } = {
+		C = Color3.fromRGB(96, 198, 142),
+		B = Color3.fromRGB(82, 178, 248),
+		A = Color3.fromRGB(186, 108, 255),
+		S = Color3.fromRGB(245, 92, 82),
+	}
+
 	local activeId = tostring(data.ActiveContractId or "")
 	local list = if type(data.Contracts) == "table" then data.Contracts else {}
 	for idx, c in ipairs(list) do
 		local cId = tostring(c.Id or "")
-		local isActive = (c.IsActive == true)
-		local isReady = (c.Ready == true)
+		local grade = tostring(c.Grade or "C")
+		local gradeCol = GRADE_COLORS[grade] or Color3.fromRGB(214, 170, 56)
+		local isDoneToday = (c.CompletedToday == true)
+		local isActive = (not isDoneToday) and (c.IsActive == true)
+		local isReady = (not isDoneToday) and (c.Ready == true)
 		local prog = tonumber(c.Progress) or 0
 		local goal = math.max(1, tonumber(c.Goal) or 1)
 		local reward = tonumber(c.CoinReward) or 100
@@ -500,24 +547,38 @@ local function renderMissionBoard(data: any)
 		local card = Instance.new("Frame")
 		card.Name = "Contract_" .. cId
 		card.LayoutOrder = idx
-		card.BackgroundColor3 = if isReady then Color3.fromRGB(20, 38, 28) elseif isActive then Color3.fromRGB(34, 28, 22) else Color3.fromRGB(24, 22, 32)
+		card.BackgroundColor3 = if isDoneToday then Color3.fromRGB(18, 24, 22) elseif isReady then Color3.fromRGB(20, 38, 28) elseif isActive then Color3.fromRGB(34, 28, 22) else Color3.fromRGB(24, 22, 32)
 		card.BorderSizePixel = 0
 		card.ZIndex = 14
 		card.Parent = contractsGrid
 		Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
 		addBorderStroke(
 			card,
-			if isReady then Color3.fromRGB(72, 232, 134) elseif isActive then Color3.fromRGB(238, 184, 58) else Color3.fromRGB(76, 68, 94),
+			if isDoneToday then Color3.fromRGB(58, 92, 72) elseif isReady then Color3.fromRGB(72, 232, 134) elseif isActive then Color3.fromRGB(238, 184, 58) else gradeCol,
 			if isActive or isReady then 2.2 else 1.5
 		)
 
+		local gBadge = Instance.new("TextLabel")
+		gBadge.Size = UDim2.new(0, 62, 0, 20)
+		gBadge.Position = UDim2.new(0, 10, 0, 9)
+		gBadge.BackgroundColor3 = gradeCol
+		gBadge.BackgroundTransparency = 0.15
+		gBadge.BorderSizePixel = 0
+		gBadge.Font = Enum.Font.FredokaOne
+		gBadge.TextSize = 11
+		gBadge.TextColor3 = Color3.fromRGB(14, 12, 18)
+		gBadge.Text = "GRADO " .. grade
+		gBadge.ZIndex = 15
+		gBadge.Parent = card
+		Instance.new("UICorner", gBadge).CornerRadius = UDim.new(0, 5)
+
 		local cTitle = Instance.new("TextLabel")
-		cTitle.Size = UDim2.new(0.66, 0, 0, 22)
-		cTitle.Position = UDim2.new(0, 12, 0, 8)
+		cTitle.Size = UDim2.new(0.64, -70, 0, 22)
+		cTitle.Position = UDim2.new(0, 78, 0, 8)
 		cTitle.BackgroundTransparency = 1
 		cTitle.TextXAlignment = Enum.TextXAlignment.Left
 		cTitle.Font = Enum.Font.FredokaOne
-		cTitle.TextSize = 16
+		cTitle.TextSize = 15
 		cTitle.TextColor3 = Color3.fromRGB(255, 240, 200)
 		cTitle.Text = tostring(c.Title or "")
 		cTitle.TextTruncate = Enum.TextTruncate.AtEnd
@@ -585,8 +646,22 @@ local function renderMissionBoard(data: any)
 		pLbl.Parent = pTrack
 		addTextStroke(pLbl, 1.2)
 
-		-- Botón táctil 3D: COBRAR / ABANDONAR / ACEPTAR
-		if isReady then
+		-- Botón táctil 3D: COMPLETADA / COBRAR / ABANDONAR / ACEPTAR
+		if isDoneToday then
+			create3DButton(
+				card,
+				"DoneBtn",
+				UDim2.new(0, 114, 0, 34),
+				UDim2.new(1, -124, 1, -42),
+				Color3.fromRGB(52, 86, 66),
+				Color3.fromRGB(34, 58, 44),
+				Color3.fromRGB(18, 32, 24),
+				"HECHA HOY",
+				12,
+				16,
+				function() end
+			)
+		elseif isReady then
 			create3DButton(
 				card,
 				"ClaimBtn",
@@ -665,7 +740,8 @@ UserInputService.InputBegan:Connect(function(input: InputObject)
 end)
 
 -- ============================================================================
--- 2. MINI-RASTREADOR DISCRETO EN EL BORDE DERECHO DEL HUD (DisplayOrder = 2)
+-- 2. RASTREADOR COMPACTO EN EL BORDE DERECHO DEL HUD (QuestSyncEvent)
+--    Altura máxima acotada + margen inferior >= 110px para JAMÁS tapar [H] Controles ni Música
 -- ============================================================================
 local trackerGui = Instance.new("ScreenGui")
 trackerGui.Name = "MissionTrackerHUD"
@@ -679,15 +755,21 @@ local trackerBox = Instance.new("Frame")
 trackerBox.Name = "TrackerContainer"
 trackerBox.AnchorPoint = Vector2.new(1, 0)
 trackerBox.Position = UDim2.new(1, -18, 0, 128)
-trackerBox.Size = UDim2.new(0, 250, 0, 0)
+trackerBox.Size = UDim2.new(0, 272, 0, 0)
 trackerBox.AutomaticSize = Enum.AutomaticSize.Y
 trackerBox.BackgroundColor3 = Color3.fromRGB(14, 13, 20)
-trackerBox.BackgroundTransparency = 0.16
+trackerBox.BackgroundTransparency = 0.14
 trackerBox.BorderSizePixel = 0
-trackerBox.Visible = false
+trackerBox.ClipsDescendants = true
+trackerBox.Visible = true
 trackerBox.Parent = trackerGui
 Instance.new("UICorner", trackerBox).CornerRadius = UDim.new(0, 9)
-addBorderStroke(trackerBox, Color3.fromRGB(196, 152, 54), 1.5, 0.25)
+addBorderStroke(trackerBox, Color3.fromRGB(196, 152, 54), 1.5, 0.22)
+
+local trackerSizeLimit = Instance.new("UISizeConstraint")
+trackerSizeLimit.MinSize = Vector2.new(250, 44)
+trackerSizeLimit.MaxSize = Vector2.new(272, 300)
+trackerSizeLimit.Parent = trackerBox
 
 local trLayout = Instance.new("UIListLayout")
 trLayout.FillDirection = Enum.FillDirection.Vertical
@@ -702,10 +784,9 @@ trPad.PaddingLeft = UDim.new(0, 10)
 trPad.PaddingRight = UDim.new(0, 10)
 trPad.Parent = trackerBox
 
--- Cabecera compacta con botón minimizar (− / +)
 local trHeader = Instance.new("Frame")
 trHeader.LayoutOrder = 1
-trHeader.Size = UDim2.new(1, 0, 0, 20)
+trHeader.Size = UDim2.new(1, 0, 0, 22)
 trHeader.BackgroundTransparency = 1
 trHeader.Parent = trackerBox
 
@@ -723,7 +804,7 @@ addTextStroke(trHeadLbl, 1.3)
 local isCollapsed = false
 local toggleBtn = Instance.new("TextButton")
 toggleBtn.Size = UDim2.new(0, 20, 0, 20)
-toggleBtn.Position = UDim2.new(1, -20, 0, 0)
+toggleBtn.Position = UDim2.new(1, -20, 0, 1)
 toggleBtn.BackgroundColor3 = Color3.fromRGB(34, 30, 44)
 toggleBtn.BorderSizePixel = 0
 toggleBtn.Font = Enum.Font.FredokaOne
@@ -753,96 +834,151 @@ toggleBtn.MouseButton1Click:Connect(function()
 	toggleBtn.Text = if isCollapsed then "+" else "-"
 end)
 
-local function addTrackerRow(order: number, accent: Color3, line1: string, line2: string)
+local function addEmptyTrackerHint()
+	local hint = Instance.new("TextLabel")
+	hint.Name = "EmptyHint"
+	hint.LayoutOrder = 1
+	hint.Size = UDim2.new(1, 0, 0, 28)
+	hint.BackgroundTransparency = 1
+	hint.TextXAlignment = Enum.TextXAlignment.Left
+	hint.TextWrapped = true
+	hint.Font = Enum.Font.GothamMedium
+	hint.TextSize = 11
+	hint.TextColor3 = Color3.fromRGB(172, 168, 186)
+	hint.Text = "Sin misiones activas — Visita a Cantuña o el Tablero."
+	hint.Parent = trBody
+end
+
+local function addQuestTrackerCard(order: number, q: { [string]: any })
+	local isStory = (q.Type == "Historia")
+	local isReady = (q.Ready == true)
+	local grade = tostring(q.Grade or "")
+	local curVal = tonumber(q.Current) or 0
+	local tgtVal = math.max(1, tonumber(q.Target) or 1)
+	local ratio = math.clamp(curVal / tgtVal, 0, 1)
+
+	local tagCol = if isReady then Color3.fromRGB(74, 242, 138)
+		elseif isStory then Color3.fromRGB(252, 206, 76)
+		elseif grade == "S" then Color3.fromRGB(248, 96, 86)
+		elseif grade == "A" then Color3.fromRGB(192, 118, 255)
+		else Color3.fromRGB(98, 202, 255)
+
 	local row = Instance.new("Frame")
+	row.Name = "QuestRow_" .. tostring(q.Id or order)
 	row.LayoutOrder = order
 	row.Size = UDim2.new(1, 0, 0, 0)
 	row.AutomaticSize = Enum.AutomaticSize.Y
-	row.BackgroundColor3 = Color3.fromRGB(24, 22, 32)
-	row.BackgroundTransparency = 0.25
+	row.BackgroundColor3 = if isReady then Color3.fromRGB(18, 36, 26) else Color3.fromRGB(24, 22, 32)
+	row.BackgroundTransparency = 0.18
 	row.BorderSizePixel = 0
 	row.Parent = trBody
 	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
-
-	local strip = Instance.new("Frame")
-	strip.Size = UDim2.new(0, 3, 1, -8)
-	strip.Position = UDim2.new(0, 4, 0, 4)
-	strip.BackgroundColor3 = accent
-	strip.BorderSizePixel = 0
-	strip.Parent = row
-	Instance.new("UICorner", strip).CornerRadius = UDim.new(1, 0)
+	addBorderStroke(row, tagCol, 1.2, 0.35)
 
 	local pad = Instance.new("UIPadding")
-	pad.PaddingTop = UDim.new(0, 5)
-	pad.PaddingBottom = UDim.new(0, 5)
-	pad.PaddingLeft = UDim.new(0, 12)
-	pad.PaddingRight = UDim.new(0, 6)
+	pad.PaddingTop = UDim.new(0, 6)
+	pad.PaddingBottom = UDim.new(0, 7)
+	pad.PaddingLeft = UDim.new(0, 8)
+	pad.PaddingRight = UDim.new(0, 8)
 	pad.Parent = row
 
 	local rl = Instance.new("UIListLayout")
 	rl.FillDirection = Enum.FillDirection.Vertical
-	rl.Padding = UDim.new(0, 2)
+	rl.SortOrder = Enum.SortOrder.LayoutOrder
+	rl.Padding = UDim.new(0, 3)
 	rl.Parent = row
 
-	local l1 = Instance.new("TextLabel")
-	l1.Size = UDim2.new(1, 0, 0, 16)
-	l1.BackgroundTransparency = 1
-	l1.TextXAlignment = Enum.TextXAlignment.Left
-	l1.Font = Enum.Font.FredokaOne
-	l1.TextSize = 13
-	l1.TextColor3 = accent
-	l1.Text = line1
-	l1.TextTruncate = Enum.TextTruncate.AtEnd
-	l1.Parent = row
-	addTextStroke(l1, 1.3)
+	-- Etiqueta [HISTORIA] o [DIARIA · GRADO X]
+	local tagLbl = Instance.new("TextLabel")
+	tagLbl.LayoutOrder = 1
+	tagLbl.Size = UDim2.new(1, 0, 0, 13)
+	tagLbl.BackgroundTransparency = 1
+	tagLbl.TextXAlignment = Enum.TextXAlignment.Left
+	tagLbl.Font = Enum.Font.GothamBlack
+	tagLbl.TextSize = 10
+	tagLbl.TextColor3 = tagCol
+	tagLbl.Text = if isStory then "[HISTORIA]" else string.format("[DIARIA · GRADO %s]", if grade ~= "" then grade else "C")
+	tagLbl.Parent = row
 
-	local l2 = Instance.new("TextLabel")
-	l2.Size = UDim2.new(1, 0, 0, 0)
-	l2.AutomaticSize = Enum.AutomaticSize.Y
-	l2.BackgroundTransparency = 1
-	l2.TextXAlignment = Enum.TextXAlignment.Left
-	l2.TextWrapped = true
-	l2.Font = Enum.Font.MontserratBold
-	l2.TextSize = 12
-	l2.TextColor3 = Color3.fromRGB(238, 236, 244)
-	l2.Text = line2
-	l2.Parent = row
-	addTextStroke(l2, 1.2)
+	-- Título
+	local tLbl = Instance.new("TextLabel")
+	tLbl.LayoutOrder = 2
+	tLbl.Size = UDim2.new(1, 0, 0, 16)
+	tLbl.BackgroundTransparency = 1
+	tLbl.TextXAlignment = Enum.TextXAlignment.Left
+	tLbl.Font = Enum.Font.FredokaOne
+	tLbl.TextSize = 13
+	tLbl.TextColor3 = Color3.fromRGB(252, 246, 232)
+	tLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	tLbl.Text = tostring(q.Title or "Misión")
+	tLbl.Parent = row
+	addTextStroke(tLbl, 1.2)
+
+	-- Instrucción clara
+	local objLbl = Instance.new("TextLabel")
+	objLbl.LayoutOrder = 3
+	objLbl.Size = UDim2.new(1, 0, 0, 0)
+	objLbl.AutomaticSize = Enum.AutomaticSize.Y
+	objLbl.BackgroundTransparency = 1
+	objLbl.TextXAlignment = Enum.TextXAlignment.Left
+	objLbl.TextWrapped = true
+	objLbl.Font = Enum.Font.GothamMedium
+	objLbl.TextSize = 11
+	objLbl.TextColor3 = if isReady then Color3.fromRGB(132, 255, 168) else Color3.fromRGB(218, 214, 232)
+	objLbl.Text = if isReady then tostring(q.TurnInHint or "¡Lista! Reclama tu recompensa") else tostring(q.ObjectiveText or "")
+	objLbl.Parent = row
+
+	-- Barra de progreso compacta + contador (ej. 3 / 6)
+	local barBg = Instance.new("Frame")
+	barBg.LayoutOrder = 4
+	barBg.Size = UDim2.new(1, 0, 0, 14)
+	barBg.BackgroundColor3 = Color3.fromRGB(10, 10, 16)
+	barBg.BorderSizePixel = 0
+	barBg.ClipsDescendants = true
+	barBg.Parent = row
+	Instance.new("UICorner", barBg).CornerRadius = UDim.new(0, 4)
+
+	local barFill = Instance.new("Frame")
+	barFill.Size = UDim2.new(ratio, 0, 1, 0)
+	barFill.BackgroundColor3 = tagCol
+	barFill.BorderSizePixel = 0
+	barFill.Parent = barBg
+	Instance.new("UICorner", barFill).CornerRadius = UDim.new(0, 4)
+
+	local barTxt = Instance.new("TextLabel")
+	barTxt.Size = UDim2.new(1, 0, 1, 0)
+	barTxt.BackgroundTransparency = 1
+	barTxt.Font = Enum.Font.FredokaOne
+	barTxt.TextSize = 10
+	barTxt.TextColor3 = Color3.fromRGB(255, 252, 244)
+	barTxt.Text = if isReady then "COMPLETADA" else string.format("%d / %d", curVal, tgtVal)
+	barTxt.ZIndex = 2
+	barTxt.Parent = barBg
+	addTextStroke(barTxt, 1.1)
 end
 
-Remotes.Get("MissionTrackerUpdate").OnClientEvent:Connect(function(data: any)
+local function renderTrackerQuests(questsList: { { [string]: any } })
 	for _, ch in ipairs(trBody:GetChildren()) do
-		if ch:IsA("Frame") then
+		if ch:IsA("GuiObject") then
 			ch:Destroy()
 		end
 	end
-	if type(data) ~= "table" then
-		trackerBox.Visible = false
+	if #questsList == 0 then
+		addEmptyTrackerHint()
+	else
+		for i, q in ipairs(questsList) do
+			addQuestTrackerCard(i, q)
+		end
+	end
+	trackerBox.Visible = true
+end
+
+addEmptyTrackerHint()
+
+Remotes.Get("QuestSyncEvent").OnClientEvent:Connect(function(payload: any)
+	if type(payload) ~= "table" then
 		return
 	end
-
-	local count = 0
-	local story = data.Story
-	if type(story) == "table" then
-		count += 1
-		local ready = (story.Ready == true)
-		local accent = if ready then Color3.fromRGB(84, 242, 142) else Color3.fromRGB(252, 206, 76)
-		local sub = if ready
-			then tostring(story.TurnInHint or "Vuelve con Cantuña")
-			else string.format("%d/%d %s", tonumber(story.Progress) or 0, tonumber(story.Goal) or 1, tostring(story.TargetLabel or ""))
-		addTrackerRow(1, accent, tostring(story.Title or "Historia"), sub)
-	end
-
-	local contract = data.Contract
-	if type(contract) == "table" then
-		count += 1
-		local ready = (contract.Ready == true)
-		local accent = if ready then Color3.fromRGB(84, 242, 142) else Color3.fromRGB(108, 206, 255)
-		local sub = if ready
-			then string.format("%s (+%d M)", tostring(contract.TurnInHint or "Cobra en el Tablero"), tonumber(contract.CoinReward) or 0)
-			else string.format("%d/%d %s", tonumber(contract.Progress) or 0, tonumber(contract.Goal) or 1, tostring(contract.TargetLabel or ""))
-		addTrackerRow(2, accent, tostring(contract.Title or "Contrato"), sub)
-	end
-
-	trackerBox.Visible = (count > 0)
+	local qList = if type(payload.Quests) == "table" then payload.Quests else {}
+	renderTrackerQuests(qList)
 end)

@@ -74,6 +74,38 @@ export type UpgradeResult = {
 	ArmorLevels: { [string]: any }?,
 }
 
+local ARMOR_ECONOMY_MAP: { [string]: { Rarity: string, Price: number } } = {
+	PeregrinoParamo = { Rarity = "Common", Price = 0 },
+	Armor_01_RondadorQuito = { Rarity = "Common", Price = 800 },
+	Armor_02_GuerreroCaranqui = { Rarity = "Common", Price = 1000 },
+	Armor_03_TercioReal = { Rarity = "Rare", Price = 2200 },
+	Armor_04_ChamanYachak = { Rarity = "Rare", Price = 2900 },
+	Armor_05_InquisidorVoto = { Rarity = "Epic", Price = 5200 },
+	Armor_06_CaciqueAbismo = { Rarity = "Epic", Price = 6500 },
+	Armor_07_IntiReySol = { Rarity = "Legendary", Price = 10500 },
+	Armor_08_ConquistadorReal = { Rarity = "Legendary", Price = 12200 },
+	Armor_09_SincretismoDemoniaco = { Rarity = "Legendary", Price = 14000 },
+	ArmaduraExplorador = { Rarity = "Common", Price = 800 },
+	ArmaduraBasilica = { Rarity = "Rare", Price = 2200 },
+	ArmaduraCotopaxi = { Rarity = "Epic", Price = 6500 },
+	ArmaduraAbismoIwia = { Rarity = "Legendary", Price = 14000 },
+}
+
+local function getEquipmentRarityAndPrice(itemId: string, category: string): (string, number)
+	if category == "Weapon" then
+		local wDef = WeaponConfig.WEAPONS[itemId]
+		if wDef then
+			return wDef.Rarity, wDef.Price
+		end
+		return "Common", 0
+	end
+	local eco = ARMOR_ECONOMY_MAP[itemId]
+	if eco then
+		return eco.Rarity, eco.Price
+	end
+	return "Common", 0
+end
+
 local function executeUpgradeInternal(player: Player, rawItemId: unknown, rawCategory: unknown): UpgradeResult
 	if type(rawItemId) ~= "string" then
 		return { Success = false, Message = "Objeto inválido." }
@@ -119,7 +151,8 @@ local function executeUpgradeInternal(player: Player, rawItemId: unknown, rawCat
 
 	local levelsMap = if category == "Armor" then data.ArmorLevels else data.WeaponLevels
 	local cur = CombatBalanceConfig.NormalizeEquipmentLevel(levelsMap[itemId])
-	local cost = CombatBalanceConfig.GetNextEquipmentUpgrade(cur.Tier, cur.Sub)
+	local rarity = getEquipmentRarityAndPrice(itemId, category)
+	local cost = CombatBalanceConfig.GetNextEquipmentUpgrade(cur.Tier, cur.Sub, rarity)
 	if not cost then
 		return {
 			Success = false,
@@ -192,11 +225,19 @@ local function executeUpgradeInternal(player: Player, rawItemId: unknown, rawCat
 	PlayerDataService.CommitData(player, data)
 	PlayerDataService.SyncUI(player)
 
-	-- Actualizar atributos de combate/vida en tiempo real
+	-- Actualizar atributos de combate/vida en tiempo real (+ brillo Maestría 5.0 si aplica)
 	ForgeService.SyncEquippedEquipmentAttributes(player)
+	if nextLevel.Tier >= 5 and category == "Weapon" and tostring(data.EquippedWeapon or "") == itemId then
+		local okC, CombatService = pcall(function()
+			return require(script.Parent.Parent:WaitForChild("CombatService"))
+		end)
+		if okC and CombatService and CombatService.GiveHunterSword then
+			CombatService.GiveHunterSword(player, true)
+		end
+	end
 	task.spawn(PlayerDataService.ForceSave, player)
 
-	local actionWord = if cost.IsAscension then "¡ASCENDIDO" else "¡FORJADO"
+	local actionWord = if nextLevel.Tier >= 5 then "¡★ MAESTRÍA 5.0 ALCANZADA" elseif cost.IsAscension then "¡ASCENDIDO" else "¡FORJADO"
 	return {
 		Success = true,
 		Category = category,
@@ -233,6 +274,142 @@ function ForgeService.TryUpgradeWeapon(player: Player, rawWeaponId: unknown): Up
 	return ForgeService.TryUpgradeEquipment(player, rawWeaponId, "Weapon")
 end
 
+export type SellResult = {
+	Success: boolean,
+	Message: string,
+	Category: string?,
+	ItemId: string?,
+	CoinsGained: number?,
+	SilverGained: number?,
+	Coins: number?,
+	Silver: number?,
+	Constellations: number?,
+	OwnedWeapons: { string }?,
+	OwnedArmors: { string }?,
+	WeaponLevels: { [string]: any }?,
+	ArmorLevels: { [string]: any }?,
+}
+
+local function executeSellInternal(player: Player, rawItemId: unknown, rawCategory: unknown): SellResult
+	if type(rawItemId) ~= "string" or rawItemId == "" then
+		return { Success = false, Message = "Objeto inválido." }
+	end
+	local itemId = rawItemId
+	local category = if rawCategory == "Armor" then "Armor" else "Weapon"
+
+	-- Candado estricto: jamás vender arma o armadura inicial
+	if itemId == "EstoqueColonial" or itemId == "PeregrinoParamo" then
+		return { Success = false, Message = "El equipo inicial no se puede vender." }
+	end
+
+	local data = PlayerDataService.GetData(player)
+	if not data then
+		return { Success = false, Message = "Datos del jugador no disponibles." }
+	end
+
+	-- Candado estricto: jamás vender equipo actualmente equipado
+	if category == "Weapon" and tostring(data.EquippedWeapon or "EstoqueColonial") == itemId then
+		return { Success = false, Message = "Desequipa este arma antes de venderla." }
+	end
+	if category == "Armor" and tostring(data.EquippedArmor or "PeregrinoParamo") == itemId then
+		return { Success = false, Message = "Desequipa esta armadura antes de venderla." }
+	end
+
+	local displayName = itemId
+	local ownedList: { string }? = nil
+	if category == "Weapon" then
+		local wDef = WeaponConfig.WEAPONS[itemId]
+		if not wDef then
+			return { Success = false, Message = "Arma inválida." }
+		end
+		if not PlayerDataService.OwnsWeapon(player, itemId) then
+			return { Success = false, Message = "No posees esta arma." }
+		end
+		displayName = wDef.DisplayName
+		ownedList = if type(data.OwnedWeapons) == "table" then data.OwnedWeapons else nil
+	else
+		local aDef = PlayerDataService.ARMORS[itemId]
+		if not aDef then
+			return { Success = false, Message = "Armadura inválida." }
+		end
+		if not PlayerDataService.OwnsArmor(player, itemId) then
+			return { Success = false, Message = "No posees esta armadura." }
+		end
+		displayName = aDef.DisplayName
+		ownedList = if type(data.OwnedArmors) == "table" then data.OwnedArmors else nil
+	end
+
+	if not ownedList then
+		return { Success = false, Message = "Inventario no disponible." }
+	end
+
+	local rarity, basePrice = getEquipmentRarityAndPrice(itemId, category)
+	local levelsMap = if category == "Armor"
+		then (if type(data.ArmorLevels) == "table" then data.ArmorLevels else {})
+		else (if type(data.WeaponLevels) == "table" then data.WeaponLevels else {})
+	local cur = CombatBalanceConfig.NormalizeEquipmentLevel(levelsMap[itemId])
+	local refund = CombatBalanceConfig.ComputeSellRefund(basePrice, cur.Tier, cur.Sub, rarity)
+
+	-- Eliminar ítem del inventario y limpiar su progreso de forja
+	local removed = false
+	for i = #ownedList, 1, -1 do
+		if tostring(ownedList[i]) == itemId then
+			table.remove(ownedList, i)
+			removed = true
+		end
+	end
+	if not removed then
+		return { Success = false, Message = "No se encontró el objeto en tu inventario." }
+	end
+	levelsMap[itemId] = nil
+
+	if type(data.Materials) ~= "table" then
+		data.Materials = { Plata = 0, Constelacion = 0 }
+	end
+	if refund.Silver > 0 then
+		data.Materials.Plata = math.max(0, math.floor(tonumber(data.Materials.Plata) or 0)) + refund.Silver
+	end
+	if refund.Coins > 0 then
+		GameLoop.AddCoins(player, refund.Coins)
+	end
+	data.Coins = math.max(0, GameLoop.GetStats(player).Coins)
+
+	PlayerDataService.CommitData(player, data)
+	PlayerDataService.SyncUI(player)
+	task.spawn(PlayerDataService.ForceSave, player)
+
+	return {
+		Success = true,
+		Category = category,
+		ItemId = itemId,
+		CoinsGained = refund.Coins,
+		SilverGained = refund.Silver,
+		Coins = data.Coins,
+		Silver = math.max(0, math.floor(tonumber(data.Materials.Plata) or 0)),
+		Constellations = math.max(0, math.floor(tonumber(data.Materials.Constelacion) or 0)),
+		OwnedWeapons = data.OwnedWeapons,
+		OwnedArmors = data.OwnedArmors,
+		WeaponLevels = data.WeaponLevels,
+		ArmorLevels = data.ArmorLevels,
+		Message = string.format("Vendiste %s: +%d Monedas y +%d Plata.", displayName, refund.Coins, refund.Silver),
+	}
+end
+
+function ForgeService.TrySellEquipment(player: Player, rawItemId: unknown, rawCategory: unknown): SellResult
+	local uid = player.UserId
+	if activeLocks[uid] then
+		return { Success = false, Message = "Procesando operación anterior..." }
+	end
+	activeLocks[uid] = true
+	local ok, result = pcall(executeSellInternal, player, rawItemId, rawCategory)
+	activeLocks[uid] = nil
+	if ok and type(result) == "table" then
+		return result :: SellResult
+	end
+	warn("[ForgeService] Error al vender:", tostring(result))
+	return { Success = false, Message = "Error interno al vender. Intenta de nuevo." }
+end
+
 function ForgeService.Init()
 	local rf = getOrCreateRemoteFn("UpgradeWeapon")
 	rf.OnServerInvoke = function(player: Player, rawItemId: unknown, rawCategory: unknown)
@@ -242,7 +419,11 @@ function ForgeService.Init()
 	rfAlias.OnServerInvoke = function(player: Player, rawItemId: unknown, rawCategory: unknown)
 		return ForgeService.TryUpgradeEquipment(player, rawItemId, rawCategory)
 	end
-	print("[ForgeService] Forja & Ascensión (Armas y Armaduras 1.0 -> 5.0 con Plata + Constelaciones del Abismo) activa.")
+	local rfSell = getOrCreateRemoteFn("SellEquipment")
+	rfSell.OnServerInvoke = function(player: Player, rawItemId: unknown, rawCategory: unknown)
+		return ForgeService.TrySellEquipment(player, rawItemId, rawCategory)
+	end
+	print("[ForgeService] Forja & Ascensión (1.0 -> 5.0 escalada por rareza) + Venta (SellEquipment) activas.")
 end
 
 return ForgeService

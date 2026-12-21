@@ -12,3 +12,13 @@ tools/rojo.zip
 __pycache__/
 .DS_Store
 Thumbs.db
+
+# Videos renderizados y caches pesados de trailer (>100 MB en GitHub)
+teaser_final_quito_9x16.mp4
+tools/trailer/previews/
+tools/trailer/overlays/
+tools/trailer/frames/
+tools/trailer/clips/
+tools/trailer/*.wav
+tools/trailer/studio_extracted.json
+tools/trailer/asset_audit.json

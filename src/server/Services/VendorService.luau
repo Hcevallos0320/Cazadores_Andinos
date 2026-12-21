@@ -14,10 +14,12 @@ local Workspace = game:GetService("Workspace")
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local ProceduralAnimator = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ProceduralAnimator"))
 local WeaponConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponConfig"))
+local ArmorCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ArmorCatalog"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 local CombatService = require(script.Parent.Parent:WaitForChild("CombatService"))
 local ProgressionService = require(script.Parent:WaitForChild("ProgressionService"))
 local PlayerDataService = require(script.Parent:WaitForChild("PlayerDataService"))
+local ArmorService = require(script.Parent:WaitForChild("ArmorService"))
 
 export type ShopItem = {
 	Id: string,
@@ -70,7 +72,7 @@ local CATALOG: { [string]: { ShopItem } } = {
 			Id = "minor_heal",
 			Name = "Poción de Curación Menor",
 			Description = "Objeto consumible: recupera +45 HP al instante.",
-			Price = 70,
+			Price = 85,
 			Category = "Potions",
 			Color = { 230, 50, 50 },
 		},
@@ -78,7 +80,7 @@ local CATALOG: { [string]: { ShopItem } } = {
 			Id = "andean_fury",
 			Name = "Elixir de Furia Andina",
 			Description = "Objeto consumible: +30% daño con espada durante 20 s.",
-			Price = 110,
+			Price = 130,
 			Category = "Potions",
 			Color = { 240, 165, 43 },
 		},
@@ -129,7 +131,7 @@ local CATALOG: { [string]: { ShopItem } } = {
 		{
 			Id = "armor_PeregrinoParamo",
 			Name = "Peregrino del Páramo",
-			Description = "Atuendo ligero de cuero curtido y poncho oscuro. Se puede forjar hasta Nvl 5.0.",
+			Description = "Atuendo inicial de cuero curtido y poncho oscuro. Se puede forjar hasta Nvl 5.0.",
 			Rarity = "Common",
 			Price = 0,
 			Category = "Shields",
@@ -137,54 +139,11 @@ local CATALOG: { [string]: { ShopItem } } = {
 			ArmorId = "PeregrinoParamo",
 		},
 		{
-			Id = "armor_ArmaduraExplorador",
-			Name = "Cota del Explorador Quiteño",
-			Description = "Cuero reforzado y hombreras de bronce (+22 HP base, +3% Def base).",
-			Rarity = "Common",
-			Price = 450,
-			Category = "Shields",
-			Color = { 142, 146, 156 },
-			ArmorId = "ArmaduraExplorador",
-		},
-		{
-			Id = "armor_ArmaduraBasilica",
-			Name = "Armadura de la Basílica",
-			Description = "Coraza templada en hierro neogótico (+40 HP base, +6% Def base).",
-			Rarity = "Rare",
-			Price = 1250,
-			Category = "Shields",
-			Color = { 72, 142, 235 },
-			ArmorId = "ArmaduraBasilica",
-			MaterialCost = { Plata = 6 },
-		},
-		{
-			Id = "armor_ArmaduraCotopaxi",
-			Name = "Armadura del Cotopaxi",
-			Description = "Placas volcánicas imbuidas con fuego andino (+85 HP base, +12% Def base).",
-			Rarity = "Epic",
-			Price = 2900,
-			Category = "Shields",
-			Color = { 172, 78, 240 },
-			ArmorId = "ArmaduraCotopaxi",
-			MaterialCost = { Plata = 12, Constelacion = 1 },
-		},
-		{
-			Id = "armor_ArmaduraAbismoIwia",
-			Name = "Armadura Abismo de Iwia",
-			Description = "Reliquia legendaria del Señor del Abismo (+140 HP base, +18% Def base).",
-			Rarity = "Legendary",
-			Price = 6500,
-			Category = "Shields",
-			Color = { 245, 185, 58 },
-			ArmorId = "ArmaduraAbismoIwia",
-			MaterialCost = { Plata = 20, Constelacion = 2 },
-		},
-		{
 			Id = "andean_buckler",
 			Name = "Escudo de Bronce Andino",
 			Description = "Aumenta tu Vida Máxima en +25 HP permanentemente.",
 			Rarity = "Common",
-			Price = 450,
+			Price = 540,
 			Category = "Shields",
 			Color = { 165, 130, 72 },
 		},
@@ -193,12 +152,78 @@ local CATALOG: { [string]: { ShopItem } } = {
 			Name = "Égida de la Basílica",
 			Description = "Aumenta tu Vida Máxima en +50 HP permanentemente.",
 			Rarity = "Rare",
-			Price = 1250,
+			Price = 1530,
 			Category = "Shields",
 			Color = { 140, 65, 95 },
 		},
 	},
 }
+
+-- Requisitos de compra rebalanceados por rareza (Monedas + Plata + Constelaciones del Abismo) preservando 100% stats/substats de ArmorCatalog
+local REAL_ARMOR_SHOP_ECONOMY: { [string]: { Rarity: string, Price: number, MaterialCost: { [string]: number } } } = {
+	Armor_01_RondadorQuito = { Rarity = "Common", Price = 800, MaterialCost = { Plata = 8 } },
+	Armor_02_GuerreroCaranqui = { Rarity = "Common", Price = 1000, MaterialCost = { Plata = 10 } },
+	Armor_03_TercioReal = { Rarity = "Rare", Price = 2200, MaterialCost = { Plata = 20, Constelacion = 1 } },
+	Armor_04_ChamanYachak = { Rarity = "Rare", Price = 2900, MaterialCost = { Plata = 26, Constelacion = 1 } },
+	Armor_05_InquisidorVoto = { Rarity = "Epic", Price = 5200, MaterialCost = { Plata = 42, Constelacion = 2 } },
+	Armor_06_CaciqueAbismo = { Rarity = "Epic", Price = 6500, MaterialCost = { Plata = 50, Constelacion = 3 } },
+	Armor_07_IntiReySol = { Rarity = "Legendary", Price = 10500, MaterialCost = { Plata = 75, Constelacion = 4 } },
+	Armor_08_ConquistadorReal = { Rarity = "Legendary", Price = 12200, MaterialCost = { Plata = 82, Constelacion = 5 } },
+	Armor_09_SincretismoDemoniaco = { Rarity = "Legendary", Price = 14000, MaterialCost = { Plata = 90, Constelacion = 6 } },
+}
+
+VendorService.ARMOR_SHOP_ECONOMY = REAL_ARMOR_SHOP_ECONOMY
+
+local function formatArmorSubstatsSummary(def: ArmorCatalog.ArmorDef): string
+	local parts: { string } = {
+		string.format("+%d HP", def.Stats.BonusHP),
+		string.format("+%d%% Def", math.floor(def.Stats.BonusDefense * 100 + 0.5)),
+	}
+	if def.Stats.BonusStamina > 0 then
+		table.insert(parts, string.format("+%d Estamina", def.Stats.BonusStamina))
+	end
+	if def.Stats.BonusSkillDmg > 0 then
+		table.insert(parts, string.format("+%d%% Daño Hab.", math.floor(def.Stats.BonusSkillDmg * 100 + 0.5)))
+	end
+	if def.Stats.SkillCooldownReduction > 0 then
+		table.insert(parts, string.format("-%d%% CD Hab.", math.floor(def.Stats.SkillCooldownReduction * 100 + 0.5)))
+	end
+	if #def.Passives > 0 then
+		local pNames: { string } = {}
+		for _, p in ipairs(def.Passives) do
+			table.insert(pNames, p.Name)
+		end
+		table.insert(parts, "Pasivas: " .. table.concat(pNames, ", "))
+	end
+	return table.concat(parts, " | ")
+end
+
+-- Inyectar las 9 armaduras reales importadas desde ArmorCatalog en CATALOG.Shields manteniendo Monedas + Plata + Constelaciones
+do
+	local armorItems: { ShopItem } = {}
+	-- Mantener PeregrinoParamo (inicial gratis) al principio
+	table.insert(armorItems, CATALOG.Shields[1])
+	for _, aDef in ipairs(ArmorCatalog.List) do
+		local eco = REAL_ARMOR_SHOP_ECONOMY[aDef.Id] or { Rarity = "Rare", Price = 1250, MaterialCost = { Plata = 8 } }
+		table.insert(armorItems, {
+			Id = "armor_" .. aDef.Id,
+			Name = aDef.Name,
+			Description = aDef.Lore,
+			Substats = formatArmorSubstatsSummary(aDef),
+			Rarity = eco.Rarity,
+			Price = eco.Price,
+			Category = "Shields",
+			Color = aDef.AccentColor,
+			ArmorId = aDef.Id,
+			MaterialCost = eco.MaterialCost,
+		})
+	end
+	-- Mantener los 2 escudos al final
+	for i = 2, #CATALOG.Shields do
+		table.insert(armorItems, CATALOG.Shields[i])
+	end
+	CATALOG.Shields = armorItems
+end
 
 local function formatMaterialCost(cost: { [string]: number }?): string
 	if not cost then
@@ -575,6 +600,9 @@ local function handlePurchase(player: Player, rawItemId: unknown)
 		})
 	elseif item.ArmorId then
 		PlayerDataService.GrantArmor(player, item.ArmorId, true)
+		if ArmorCatalog.Get(item.ArmorId) then
+			ArmorService.GrantUnlock(player, item.ArmorId)
+		end
 		CombatService.ApplyEquippedLoadout(player)
 		task.spawn(PlayerDataService.ForceSave, player)
 		if char then

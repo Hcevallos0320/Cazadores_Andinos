@@ -1021,15 +1021,32 @@ RunService.RenderStepped:Connect(function(dt: number)
 	end
 end)
 
--- Refrescar avatar 3D si cambia arma o armadura mientras la ventana está abierta
+-- Refrescar avatar 3D si cambia arma, armadura o llega EquippedArmorVisual del servidor
+local function hookCharArmorSync(char: Model)
+	char.ChildAdded:Connect(function(child: Instance)
+		if (child.Name == "EquippedArmorVisual" or child.Name == "EquippedArmor3D" or child:GetAttribute("IsCustomArmor") == true) and modal.Visible then
+			task.delay(0.1, rebuildAvatarPreview)
+		end
+	end)
+	char.ChildRemoved:Connect(function(child: Instance)
+		if (child.Name == "EquippedArmorVisual" or child.Name == "EquippedArmor3D" or child:GetAttribute("IsCustomArmor") == true) and modal.Visible then
+			task.delay(0.1, rebuildAvatarPreview)
+		end
+	end)
+end
+if player.Character then
+	hookCharArmorSync(player.Character)
+end
+player.CharacterAdded:Connect(hookCharArmorSync)
+
 player:GetAttributeChangedSignal("EquippedWeapon"):Connect(function()
 	if modal.Visible then
-		task.delay(0.15, rebuildAvatarPreview)
+		task.delay(0.2, rebuildAvatarPreview)
 	end
 end)
 player:GetAttributeChangedSignal("EquippedArmor"):Connect(function()
 	if modal.Visible then
-		task.delay(0.15, rebuildAvatarPreview)
+		task.delay(0.35, rebuildAvatarPreview)
 	end
 end)
 

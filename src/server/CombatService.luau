@@ -869,6 +869,14 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		end
 
 		CombatService.AddComboHit(player, 2)
+		task.spawn(function()
+			local okQ, QuestService = pcall(function()
+				return require(script.Parent:WaitForChild("Services"):WaitForChild("QuestService"))
+			end)
+			if okQ and QuestService and QuestService.OnParrySuccess then
+				QuestService.OnParrySuccess(player)
+			end
+		end)
 		Remotes.Get("ParrySuccess"):FireClient(player, {
 			Position = root.Position + Vector3.new(0, 3.2, 0),
 			Damage = riposteDmg,
@@ -1137,6 +1145,22 @@ function CombatService.GiveHunterSword(player: Player, forceRebuild: boolean?)
 
 	attachWeaponIdleVFX(handle, wDef)
 
+	-- Brillo/partículas sutiles doradas en la hoja al alcanzar Maestría 5.0
+	local wTier = tonumber(player:GetAttribute("EquippedWeaponTier")) or 1
+	if wTier >= 5 then
+		local mPe = Instance.new("ParticleEmitter")
+		mPe.Name = "Mastery50GoldVFX"
+		mPe.Color = ColorSequence.new(Color3.fromRGB(255, 232, 128), Color3.fromRGB(245, 178, 42))
+		mPe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.14), NumberSequenceKeypoint.new(1, 0) })
+		mPe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.25), NumberSequenceKeypoint.new(1, 1) })
+		mPe.Lifetime = NumberRange.new(0.45, 0.85)
+		mPe.Rate = 7
+		mPe.Speed = NumberRange.new(0.4, 1.1)
+		mPe.SpreadAngle = Vector2.new(35, 35)
+		mPe.LightEmission = 0.85
+		mPe.Parent = trailParent
+	end
+
 	tool.Parent = backpack
 	if wasEquipped or forceRebuild ~= false then
 		local hum = char:FindFirstChildOfClass("Humanoid")
@@ -1167,37 +1191,19 @@ function CombatService.ApplyEquippedLoadout(player: Player)
 	-- Reconstruir el Tool 3D con el modelo, colores anti-gris, trail y VFX exactos del arma equipada
 	CombatService.GiveHunterSword(player, true)
 
-	-- Aplicar armadura equipada
-	local char = player.Character
-	if char then
-		local oldArmorVisual = char:FindFirstChild("EquippedArmorVisual")
-		if oldArmorVisual then
-			oldArmorVisual:Destroy()
-		end
-		local assets = ReplicatedStorage:FindFirstChild("Assets")
-		local armorsFolder = assets and assets:FindFirstChild("Armors")
-		local armorTpl = if string.sub(armorId, 1, 6) == "Armor_" then nil else (armorsFolder and armorsFolder:FindFirstChild(armorId))
-		local upperTorso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
-		if armorTpl and armorTpl:IsA("Model") and upperTorso and upperTorso:IsA("BasePart") then
-			local clone = armorTpl:Clone()
-			clone.Name = "EquippedArmorVisual"
-			clone:PivotTo(upperTorso.CFrame)
-			for _, d in ipairs(clone:GetDescendants()) do
-				if d:IsA("BasePart") then
-					d.Anchored = false
-					d.CanCollide = false
-					d.Massless = true
-					local w = Instance.new("WeldConstraint")
-					w.Part0 = upperTorso
-					w.Part1 = d
-					w.Parent = d
-				end
-			end
-			clone.Parent = char
-		end
+	-- Aplicar armadura real 3D articulada en R15 + todas sus subestadísticas de ArmorCatalog (preservando bonus de Forja 1.0 -> 5.0)
+	local okArm, ArmorService = pcall(function()
+		return require(script.Parent:WaitForChild("Services"):WaitForChild("ArmorService"))
+	end)
+	local hpBonusAttr = player:GetAttribute("ArmorMaxHPBonus")
+	local defBonusAttr = player:GetAttribute("ArmorDefenseBonus")
+	local hpOverride = if type(hpBonusAttr) == "number" then hpBonusAttr else nil
+	local defOverride = if type(defBonusAttr) == "number" then defBonusAttr else nil
+	if okArm and ArmorService and ArmorService.RefreshEquippedVisualAndStats then
+		ArmorService.RefreshEquippedVisualAndStats(player, armorId, hpOverride, defOverride)
+	else
+		ProgressionService.RefreshCharacterStats(player, false)
 	end
-
-	ProgressionService.RefreshCharacterStats(player, false)
 end
 
 -- ============================================================================

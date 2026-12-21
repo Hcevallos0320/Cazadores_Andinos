@@ -380,7 +380,10 @@ function GameLoop.AddKillReward(player: Player, coins: number)
 	end
 	local finalCoins = coins
 	if player:GetAttribute("EquippedArmor") == "Armor_08_ConquistadorReal" then
-		finalCoins = math.floor(coins * 1.15 + 0.5)
+		finalCoins = math.floor(finalCoins * 1.15 + 0.5)
+	end
+	if player:GetAttribute("HasPass_DoubleCoins") == true then
+		finalCoins *= 2
 	end
 	stats.Coins += finalCoins
 	stats.Kills += 1

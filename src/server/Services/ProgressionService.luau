@@ -362,7 +362,10 @@ function ProgressionService.AddXP(player: Player, amount: number)
 	end
 	local finalXP = amount
 	if player:GetAttribute("EquippedArmor") == "Armor_08_ConquistadorReal" then
-		finalXP = math.floor(amount * 1.10 + 0.5)
+		finalXP = math.floor(finalXP * 1.10 + 0.5)
+	end
+	if player:GetAttribute("HasPass_DoubleXP") == true then
+		finalXP *= 2
 	end
 	prog.XP += finalXP
 	local leveledUp = false

@@ -169,58 +169,91 @@ local ALL_DONE_PAGES: { string } = {
 }
 
 -- ============================================================================
--- 2. CONTRATOS REPETIBLES DEL TABLERO DE MISIONES (1 ACTIVO A LA VEZ)
+-- 2. SISTEMA DE MISIONES DIARIAS ROTATIVAS CADA 24 HORAS (GRADOS C, B, A, S)
 -- ============================================================================
-local CONTRACT_ORDER: { string } = {
-	"Contract_PlazaGuard",
-	"Contract_BrokenVeil",
-	"Contract_DeepCleanse",
-	"Contract_LegendHunter",
+export type DailyQuestDef = {
+	Id: string,
+	Grade: "C" | "B" | "A" | "S",
+	Title: string,
+	Description: string,
+	TargetLabel: string,
+	GoalCount: number,
+	CoinReward: number,
+	TrackType: "KillPlaza" | "Parry" | "Silver" | "KillBasilica" | "KillBella" | "KillUpperFloors" | "KillCatacombs" | "KillHighSpirits" | "KillTunda" | "KillIwia",
 }
 
-local CONTRACTS: { [string]: ContractDef } = {
-	Contract_PlazaGuard = {
-		Id = "Contract_PlazaGuard",
-		Order = 1,
-		Title = "Guardia de la Plaza",
-		Description = "Derrota 6 Aya Humas en la Plaza Principal o calles exteriores.",
-		TargetLabel = "Aya Humas",
-		GoalCount = 6,
-		CoinReward = 100,
+export type DailyQuestState = {
+	DaySeed: number,
+	CompletedIds: { [string]: boolean },
+	ActiveDailyId: string,
+	Progress: number,
+}
+
+local DAILY_POOLS_BY_GRADE: { [string]: { DailyQuestDef } } = {
+	C = {
+		{ Id = "Daily_C_PlazaPatrol", Grade = "C", Title = "Patrulla de la Plaza", Description = "Derrota 6 Aya Humas en la Plaza Principal.", TargetLabel = "Aya Humas", GoalCount = 6, CoinReward = 90, TrackType = "KillPlaza" },
+		{ Id = "Daily_C_SteelReflex", Grade = "C", Title = "Reflejos de Acero", Description = "Realiza 5 Parrys exitosos en combate.", TargetLabel = "Parrys", GoalCount = 5, CoinReward = 100, TrackType = "Parry" },
+		{ Id = "Daily_C_CautiousHunter", Grade = "C", Title = "Cazador Precavido", Description = "Recolecta 4 de Plata de enemigos.", TargetLabel = "Plata", GoalCount = 4, CoinReward = 110, TrackType = "Silver" },
 	},
-	Contract_BrokenVeil = {
-		Id = "Contract_BrokenVeil",
-		Order = 2,
-		Title = "Velo Roto",
-		Description = "Derrota 6 Bellas Auroras dentro de la Basílica.",
-		TargetLabel = "Bellas Auroras",
-		GoalCount = 6,
-		CoinReward = 280,
+	B = {
+		{ Id = "Daily_B_TempleEchoes", Grade = "B", Title = "Ecos del Templo", Description = "Derrota 5 enemigos dentro de la Basílica.", TargetLabel = "Enemigos Basílica", GoalCount = 5, CoinReward = 170, TrackType = "KillBasilica" },
+		{ Id = "Daily_B_VeilBreaker", Grade = "B", Title = "Rompevelos", Description = "Derrota 4 Bellas Auroras en el templo o catacumbas.", TargetLabel = "Bellas Auroras", GoalCount = 4, CoinReward = 190, TrackType = "KillBella" },
+		{ Id = "Daily_B_GalleryGuard", Grade = "B", Title = "Guardia de las Galerías", Description = "Derrota 5 enemigos en el 2.º o 3.º piso de la Basílica.", TargetLabel = "Enemigos Pisos 2–3", GoalCount = 5, CoinReward = 200, TrackType = "KillUpperFloors" },
 	},
-	Contract_DeepCleanse = {
-		Id = "Contract_DeepCleanse",
-		Order = 3,
-		Title = "Limpieza Profunda",
-		Description = "Derrota 8 enemigos en las profundidades de las Catacumbas.",
-		TargetLabel = "Enemigos Catacumbas",
-		GoalCount = 8,
-		CoinReward = 360,
+	A = {
+		{ Id = "Daily_A_UndergroundCleanse", Grade = "A", Title = "Limpieza Subterránea", Description = "Derrota 8 enemigos en las Catacumbas.", TargetLabel = "Enemigos Catacumbas", GoalCount = 8, CoinReward = 280, TrackType = "KillCatacombs" },
+		{ Id = "Daily_A_SteadyForger", Grade = "A", Title = "Forjador Constante", Description = "Reúne 10 de Plata en una jornada.", TargetLabel = "Plata", GoalCount = 10, CoinReward = 290, TrackType = "Silver" },
+		{ Id = "Daily_A_NightHunt", Grade = "A", Title = "Cacería Nocturna", Description = "Derrota 12 espíritus Nvl 10–20 (Basílica o Catacumbas).", TargetLabel = "Espíritus Nvl 10–20", GoalCount = 12, CoinReward = 310, TrackType = "KillHighSpirits" },
 	},
-	Contract_LegendHunter = {
-		Id = "Contract_LegendHunter",
-		Order = 4,
-		Title = "Cazador de Leyendas",
-		Description = "Derrota a La Tunda (Torre) o a Iwia (Jefe de Catacumbas).",
-		TargetLabel = "Jefe / Minijefe",
-		GoalCount = 1,
-		CoinReward = 500,
+	S = {
+		{ Id = "Daily_S_TowerChallenge", Grade = "S", Title = "Desafío de la Torre", Description = "Derrota a La Tunda (Nvl 22) en la Cámara Superior.", TargetLabel = "La Tunda", GoalCount = 1, CoinReward = 380, TrackType = "KillTunda" },
+		{ Id = "Daily_S_AbyssLord", Grade = "S", Title = "Señor del Abismo", Description = "Derrota al Jefe de las Catacumbas (Nvl 25).", TargetLabel = "Jefe Catacumbas", GoalCount = 1, CoinReward = 420, TrackType = "KillIwia" },
+		{ Id = "Daily_S_ParryMaster", Grade = "S", Title = "Maestro del Parry", Description = "Ejecuta 8 Parrys exitosos en combate.", TargetLabel = "Parrys", GoalCount = 8, CoinReward = 400, TrackType = "Parry" },
 	},
 }
+
+local ALL_DAILIES_BY_ID: { [string]: DailyQuestDef } = {}
+for _, list in pairs(DAILY_POOLS_BY_GRADE) do
+	for _, d in ipairs(list) do
+		ALL_DAILIES_BY_ID[d.Id] = d
+	end
+end
+
+local GRADE_ORDER: { "C" | "B" | "A" | "S" } = { "C", "B", "A", "S" }
+
+local function getCurrentDaySeed(): number
+	return math.floor(os.time() / 86400)
+end
+
+local function getSecondsUntilReset(): number
+	return 86400 - (os.time() % 86400)
+end
+
+local function pickDailyForGrade(grade: string, daySeed: number): DailyQuestDef
+	local pool = DAILY_POOLS_BY_GRADE[grade]
+	local rngPrev = Random.new((daySeed - 1) * 131 + string.byte(grade, 1))
+	local prevIdx = rngPrev:NextInteger(1, #pool)
+	local rng = Random.new(daySeed * 131 + string.byte(grade, 1))
+	local idx = rng:NextInteger(1, #pool)
+	if #pool > 1 and idx == prevIdx then
+		idx = (idx % #pool) + 1
+	end
+	return pool[idx]
+end
+
+local function getTodaysDailies(daySeed: number): { DailyQuestDef }
+	local out: { DailyQuestDef } = {}
+	for _, g in ipairs(GRADE_ORDER) do
+		table.insert(out, pickDailyForGrade(g, daySeed))
+	end
+	return out
+end
 
 -- Estado en memoria por jugador
 local playerQuests: { [Player]: { [string]: QuestState } } = {}
 local playerProgress: { [Player]: { [string]: number } } = {}
 local playerContract: { [Player]: ActiveContractState } = {}
+local playerDaily: { [Player]: DailyQuestState } = {}
 
 local cantunaModel: Model? = nil
 local cantunaHead: BasePart? = nil
@@ -235,6 +268,16 @@ local function ensurePlayerMaps(player: Player)
 	end
 	if not playerContract[player] then
 		playerContract[player] = { Id = "", Progress = 0, Ready = false }
+	end
+	local today = getCurrentDaySeed()
+	local dState = playerDaily[player]
+	if not dState or dState.DaySeed ~= today then
+		playerDaily[player] = {
+			DaySeed = today,
+			CompletedIds = {},
+			ActiveDailyId = "",
+			Progress = 0,
+		}
 	end
 end
 
@@ -281,6 +324,7 @@ local function persistToDataStore(player: Player, grantBasilicaKey: boolean?)
 			data.Quests = QuestService.ExportData(player)
 			data.QuestProgress = QuestService.ExportProgress(player)
 			data.ActiveContract = QuestService.ExportContract(player)
+			data.DailyQuestData = QuestService.ExportDailyData(player)
 
 			if type(data.CompletedQuests) ~= "table" then
 				data.CompletedQuests = {}
@@ -324,7 +368,7 @@ local function persistToDataStore(player: Player, grantBasilicaKey: boolean?)
 end
 
 -- ============================================================================
--- 3. SINCRONIZACIÓN DE RASTREADOR HUD Y TABLERO DE MISIONES
+-- 3. SINCRONIZACIÓN DE RASTREADOR HUD (QuestSyncEvent) Y TABLERO DE MISIONES
 -- ============================================================================
 function QuestService.SyncTracker(player: Player)
 	if not player.Parent then
@@ -332,40 +376,99 @@ function QuestService.SyncTracker(player: Player)
 	end
 	ensurePlayerMaps(player)
 
+	local activeList: { { [string]: any } } = {}
 	local storyEntry: { [string]: any }? = nil
+	local readyCount = 0
+
 	local curStory = getCurrentStoryQuest(player)
 	if curStory then
 		local st = getQuestState(player, curStory.Id)
 		if st == "Active" or st == "ReadyToTurnIn" then
-			local curCount = if st == "ReadyToTurnIn" then curStory.GoalCount else getQuestProgress(player, curStory.Id)
+			local isReady = (st == "ReadyToTurnIn")
+			if isReady then
+				readyCount += 1
+			end
+			local curCount = if isReady then curStory.GoalCount else getQuestProgress(player, curStory.Id)
+			local objText = if isReady and curStory.Id == "MissingStone"
+				then "Entrega la Piedra Sagrada a Cantuña en la Plaza"
+				elseif isReady then "Habla con Cantuña en la Plaza para cobrar"
+				else curStory.ObjectiveText
+			local rewText = string.format("+%d M  ·  +%d XP", curStory.CoinReward, curStory.XPReward)
 			storyEntry = {
 				Id = curStory.Id,
 				Title = curStory.ShortTitle,
-				Objective = curStory.ObjectiveText,
+				Objective = objText,
 				TargetLabel = curStory.TargetLabel,
 				Progress = curCount,
 				Goal = curStory.GoalCount,
-				Ready = (st == "ReadyToTurnIn"),
-				TurnInHint = if st == "ReadyToTurnIn" then "Vuelve con Cantuña" else nil,
+				Ready = isReady,
+				TurnInHint = if isReady then "¡Lista! Habla con Cantuña" else nil,
 			}
+			table.insert(activeList, {
+				Id = curStory.Id,
+				Title = curStory.Title,
+				ObjectiveText = objText,
+				Current = curCount,
+				Target = curStory.GoalCount,
+				RewardText = rewText,
+				Type = "Historia",
+				Ready = isReady,
+				TurnInHint = "¡Lista! Habla con Cantuña",
+			})
 		end
 	end
 
 	local contractEntry: { [string]: any }? = nil
-	local cState = playerContract[player]
-	if cState and cState.Id ~= "" and CONTRACTS[cState.Id] then
-		local cDef = CONTRACTS[cState.Id]
-		contractEntry = {
-			Id = cDef.Id,
-			Title = cDef.Title,
-			TargetLabel = cDef.TargetLabel,
-			Progress = math.min(cDef.GoalCount, cState.Progress),
-			Goal = cDef.GoalCount,
-			Ready = cState.Ready,
-			CoinReward = cDef.CoinReward,
-			TurnInHint = if cState.Ready then "Cobra en el Tablero" else nil,
-		}
+	local dState = playerDaily[player]
+	local todays = getTodaysDailies(dState.DaySeed)
+	local availableDailyCount = 0
+	for _, dDef in ipairs(todays) do
+		if not dState.CompletedIds[dDef.Id] then
+			availableDailyCount += 1
+		end
 	end
+
+	if dState.ActiveDailyId ~= "" and ALL_DAILIES_BY_ID[dState.ActiveDailyId] and not dState.CompletedIds[dState.ActiveDailyId] then
+		local dDef = ALL_DAILIES_BY_ID[dState.ActiveDailyId]
+		local curP = math.min(dDef.GoalCount, dState.Progress)
+		local isReady = (curP >= dDef.GoalCount)
+		if isReady then
+			readyCount += 1
+		end
+		contractEntry = {
+			Id = dDef.Id,
+			Title = dDef.Title,
+			TargetLabel = dDef.TargetLabel,
+			Progress = curP,
+			Goal = dDef.GoalCount,
+			Ready = isReady,
+			CoinReward = dDef.CoinReward,
+			TurnInHint = if isReady then "¡Lista! Reclama en Tablero" else nil,
+		}
+		table.insert(activeList, {
+			Id = dDef.Id,
+			Title = dDef.Title,
+			ObjectiveText = dDef.Description,
+			Current = curP,
+			Target = dDef.GoalCount,
+			RewardText = string.format("+%d Monedas", dDef.CoinReward),
+			Type = "Diaria",
+			Grade = dDef.Grade,
+			Ready = isReady,
+			TurnInHint = "¡Lista! Reclama en Tablero",
+		})
+	end
+
+	local badgeCount = if readyCount > 0 then readyCount else availableDailyCount
+	player:SetAttribute("MissionsBadgeCount", badgeCount)
+
+	Remotes.Get("QuestSyncEvent"):FireClient(player, {
+		Quests = activeList,
+		DaySeed = dState.DaySeed,
+		SecondsUntilReset = getSecondsUntilReset(),
+		AvailableDailyCount = availableDailyCount,
+		ReadyToClaimCount = readyCount,
+	})
 
 	Remotes.Get("MissionTrackerUpdate"):FireClient(player, {
 		Story = storyEntry,
@@ -406,27 +509,33 @@ function QuestService.BuildMissionBoardPayload(player: Player): { [string]: any 
 		}
 	end
 
-	local cState = playerContract[player]
+	local dState = playerDaily[player]
+	local todays = getTodaysDailies(dState.DaySeed)
 	local contractsList: { { [string]: any } } = {}
-	for _, cId in ipairs(CONTRACT_ORDER) do
-		local cDef = CONTRACTS[cId]
-		local isActive = (cState.Id == cDef.Id)
+	for _, dDef in ipairs(todays) do
+		local isDone = (dState.CompletedIds[dDef.Id] == true)
+		local isActive = (not isDone) and (dState.ActiveDailyId == dDef.Id)
+		local prog = if isDone then dDef.GoalCount elseif isActive then math.min(dDef.GoalCount, dState.Progress) else 0
 		table.insert(contractsList, {
-			Id = cDef.Id,
-			Title = cDef.Title,
-			Description = cDef.Description,
-			TargetLabel = cDef.TargetLabel,
-			Goal = cDef.GoalCount,
-			CoinReward = cDef.CoinReward,
+			Id = dDef.Id,
+			Grade = dDef.Grade,
+			Title = dDef.Title,
+			Description = dDef.Description,
+			TargetLabel = dDef.TargetLabel,
+			Goal = dDef.GoalCount,
+			CoinReward = dDef.CoinReward,
 			IsActive = isActive,
-			Progress = if isActive then math.min(cDef.GoalCount, cState.Progress) else 0,
-			Ready = if isActive then cState.Ready else false,
+			CompletedToday = isDone,
+			Progress = prog,
+			Ready = isActive and (prog >= dDef.GoalCount),
 		})
 	end
 
 	return {
 		Story = storyPayload,
-		ActiveContractId = cState.Id,
+		ActiveContractId = dState.ActiveDailyId,
+		DaySeed = dState.DaySeed,
+		SecondsUntilReset = getSecondsUntilReset(),
 		Contracts = contractsList,
 	}
 end
@@ -477,29 +586,36 @@ function QuestService.OnEnemyKilled(player: Player, profileKey: string, enemyZon
 		end
 	end
 
-	-- B. Contrato Repetible Activo
-	local cState = playerContract[player]
-	if cState and cState.Id ~= "" and not cState.Ready then
-		local cDef = CONTRACTS[cState.Id]
-		if cDef then
-			local cMatch = false
-			if cDef.Id == "Contract_PlazaGuard" then
-				cMatch = (profileKey == "AyaHuma" and (enemyZone == "Plaza" or enemyZone == "CentroHistorico" or enemyZone == ""))
-			elseif cDef.Id == "Contract_BrokenVeil" then
-				cMatch = (profileKey == "BellaAurora" and isBasilicaZone(enemyZone))
-			elseif cDef.Id == "Contract_DeepCleanse" then
-				cMatch = (enemyZone == "Catacombs" and (profileKey == "AyaHuma" or profileKey == "BellaAurora"))
-			elseif cDef.Id == "Contract_LegendHunter" then
-				cMatch = (profileKey == "MinijefeSalaLlave" or profileKey == "JefeCatacumbas")
+	-- B. Misión Diaria Activa (24h rotativa por Grado C/B/A/S)
+	local dState = playerDaily[player]
+	if dState and dState.ActiveDailyId ~= "" and not dState.CompletedIds[dState.ActiveDailyId] then
+		local dDef = ALL_DAILIES_BY_ID[dState.ActiveDailyId]
+		if dDef and dState.Progress < dDef.GoalCount then
+			local dMatch = false
+			if dDef.TrackType == "KillPlaza" then
+				dMatch = (profileKey == "AyaHuma" and (enemyZone == "Plaza" or enemyZone == "CentroHistorico" or enemyZone == ""))
+			elseif dDef.TrackType == "KillBasilica" then
+				dMatch = isBasilicaZone(enemyZone)
+			elseif dDef.TrackType == "KillBella" then
+				dMatch = (profileKey == "BellaAurora")
+			elseif dDef.TrackType == "KillUpperFloors" then
+				dMatch = (enemyZone == "BasilicaInterior_P2" or enemyZone == "BasilicaInterior_P3" or isBasilicaZone(enemyZone))
+			elseif dDef.TrackType == "KillCatacombs" then
+				dMatch = (enemyZone == "Catacombs")
+			elseif dDef.TrackType == "KillHighSpirits" then
+				dMatch = (isBasilicaZone(enemyZone) or enemyZone == "Catacombs")
+			elseif dDef.TrackType == "KillTunda" then
+				dMatch = (profileKey == "MinijefeSalaLlave")
+			elseif dDef.TrackType == "KillIwia" then
+				dMatch = (profileKey == "JefeCatacumbas")
 			end
 
-			if cMatch then
-				cState.Progress = math.min(cDef.GoalCount, cState.Progress + 1)
+			if dMatch then
+				dState.Progress = math.min(dDef.GoalCount, dState.Progress + 1)
 				changed = true
-				if cState.Progress >= cDef.GoalCount then
-					cState.Ready = true
+				if dState.Progress >= dDef.GoalCount then
 					Remotes.Get("VendorNotify"):FireClient(player, {
-						Text = string.format("¡Contrato '%s' completado! Cobra +%d Monedas en el Tablero.", cDef.Title, cDef.CoinReward),
+						Text = string.format("¡Misión Diaria [%s] lista: %s! Reclama +%d Monedas.", dDef.Grade, dDef.Title, dDef.CoinReward),
 						Success = true,
 						Golden = true,
 					})
@@ -509,6 +625,54 @@ function QuestService.OnEnemyKilled(player: Player, profileKey: string, enemyZon
 	end
 
 	if changed then
+		persistToDataStore(player, false)
+		QuestService.SyncTracker(player)
+	end
+end
+
+function QuestService.OnParrySuccess(player: Player)
+	if not player or not player.Parent then
+		return
+	end
+	ensurePlayerMaps(player)
+	local dState = playerDaily[player]
+	if not dState or dState.ActiveDailyId == "" or dState.CompletedIds[dState.ActiveDailyId] then
+		return
+	end
+	local dDef = ALL_DAILIES_BY_ID[dState.ActiveDailyId]
+	if dDef and dDef.TrackType == "Parry" and dState.Progress < dDef.GoalCount then
+		dState.Progress = math.min(dDef.GoalCount, dState.Progress + 1)
+		if dState.Progress >= dDef.GoalCount then
+			Remotes.Get("VendorNotify"):FireClient(player, {
+				Text = string.format("¡Misión Diaria [%s] lista: %s! Reclama +%d Monedas.", dDef.Grade, dDef.Title, dDef.CoinReward),
+				Success = true,
+				Golden = true,
+			})
+		end
+		persistToDataStore(player, false)
+		QuestService.SyncTracker(player)
+	end
+end
+
+function QuestService.OnSilverCollected(player: Player, amount: number)
+	if not player or not player.Parent or amount <= 0 then
+		return
+	end
+	ensurePlayerMaps(player)
+	local dState = playerDaily[player]
+	if not dState or dState.ActiveDailyId == "" or dState.CompletedIds[dState.ActiveDailyId] then
+		return
+	end
+	local dDef = ALL_DAILIES_BY_ID[dState.ActiveDailyId]
+	if dDef and dDef.TrackType == "Silver" and dState.Progress < dDef.GoalCount then
+		dState.Progress = math.min(dDef.GoalCount, dState.Progress + math.floor(amount))
+		if dState.Progress >= dDef.GoalCount then
+			Remotes.Get("VendorNotify"):FireClient(player, {
+				Text = string.format("¡Misión Diaria [%s] lista: %s! Reclama +%d Monedas.", dDef.Grade, dDef.Title, dDef.CoinReward),
+				Success = true,
+				Golden = true,
+			})
+		end
 		QuestService.SyncTracker(player)
 	end
 end
@@ -793,11 +957,29 @@ function QuestService.ExportContract(player: Player): ActiveContractState
 	return { Id = "", Progress = 0, Ready = false }
 end
 
+function QuestService.ExportDailyData(player: Player): { [string]: any }
+	ensurePlayerMaps(player)
+	local d = playerDaily[player]
+	local completedArr: { string } = {}
+	for id, v in pairs(d.CompletedIds) do
+		if v then
+			table.insert(completedArr, id)
+		end
+	end
+	return {
+		DaySeed = d.DaySeed,
+		CompletedIds = completedArr,
+		ActiveDailyId = d.ActiveDailyId,
+		Progress = d.Progress,
+	}
+end
+
 function QuestService.ApplySavedData(
 	player: Player,
 	savedQuests: { [string]: string }?,
 	savedProgress: { [string]: number }?,
-	savedContract: { [string]: any }?
+	savedContract: { [string]: any }?,
+	savedDaily: { [string]: any }?
 )
 	ensurePlayerMaps(player)
 	local map: { [string]: QuestState } = {}
@@ -828,17 +1010,28 @@ function QuestService.ApplySavedData(
 	end
 	playerProgress[player] = progMap
 
-	local cState: ActiveContractState = { Id = "", Progress = 0, Ready = false }
-	if type(savedContract) == "table" and type(savedContract.Id) == "string" and CONTRACTS[savedContract.Id] then
-		local cDef = CONTRACTS[savedContract.Id]
-		local pVal = math.clamp(math.floor(tonumber(savedContract.Progress) or 0), 0, cDef.GoalCount)
-		cState = {
-			Id = cDef.Id,
-			Progress = pVal,
-			Ready = (savedContract.Ready == true) or (pVal >= cDef.GoalCount),
-		}
+	local today = getCurrentDaySeed()
+	local dState: DailyQuestState = {
+		DaySeed = today,
+		CompletedIds = {},
+		ActiveDailyId = "",
+		Progress = 0,
+	}
+	if type(savedDaily) == "table" and tonumber(savedDaily.DaySeed) == today then
+		if type(savedDaily.CompletedIds) == "table" then
+			for _, id in ipairs(savedDaily.CompletedIds) do
+				if type(id) == "string" then
+					dState.CompletedIds[id] = true
+				end
+			end
+		end
+		local activeId = tostring(savedDaily.ActiveDailyId or "")
+		if activeId ~= "" and ALL_DAILIES_BY_ID[activeId] and not dState.CompletedIds[activeId] then
+			dState.ActiveDailyId = activeId
+			dState.Progress = math.clamp(math.floor(tonumber(savedDaily.Progress) or 0), 0, ALL_DAILIES_BY_ID[activeId].GoalCount)
+		end
 	end
-	playerContract[player] = cState
+	playerDaily[player] = dState
 
 	task.defer(function()
 		QuestService.SyncTracker(player)
@@ -849,6 +1042,7 @@ function QuestService.CleanupPlayer(player: Player)
 	playerQuests[player] = nil
 	playerProgress[player] = nil
 	playerContract[player] = nil
+	playerDaily[player] = nil
 end
 
 -- ============================================================================
@@ -886,61 +1080,84 @@ function QuestService.Init()
 		local action = tostring((payload :: any).Action or "")
 		local contractId = tostring((payload :: any).ContractId or "")
 
-		if action == "Refresh" then
+		if action == "Refresh" or action == "OpenFromHUD" then
 			QuestService.OpenMissionBoard(player)
 			return
 		end
 
+		local dState = playerDaily[player]
 		if action == "AcceptContract" then
-			local cDef = CONTRACTS[contractId]
-			if not cDef then
+			local dDef = ALL_DAILIES_BY_ID[contractId]
+			if not dDef then
 				return
 			end
-			local curC = playerContract[player]
-			if curC.Id ~= "" and curC.Id ~= contractId then
+			if dState.CompletedIds[dDef.Id] then
+				Remotes.Get("VendorNotify"):FireClient(player, { Text = "Ya completaste esta misión diaria hoy.", Success = false })
+				QuestService.OpenMissionBoard(player)
+				return
+			end
+			if dState.ActiveDailyId ~= "" and dState.ActiveDailyId ~= dDef.Id then
 				Remotes.Get("VendorNotify"):FireClient(player, {
-					Text = "Solo puedes tener 1 contrato repetible activo a la vez. Abandona o cobra el actual.",
+					Text = "Solo puedes tener 1 misión diaria activa a la vez. Abandona o cobra la actual.",
 					Success = false,
 				})
 				QuestService.OpenMissionBoard(player)
 				return
 			end
-			playerContract[player] = { Id = cDef.Id, Progress = 0, Ready = false }
+			dState.ActiveDailyId = dDef.Id
+			dState.Progress = 0
 			persistToDataStore(player, false)
 			QuestService.SyncTracker(player)
 			QuestService.OpenMissionBoard(player)
 			Remotes.Get("VendorNotify"):FireClient(player, {
-				Text = string.format("Contrato aceptado: %s (+%d Monedas)", cDef.Title, cDef.CoinReward),
+				Text = string.format("Misión Diaria [%s] aceptada: %s (+%d M)", dDef.Grade, dDef.Title, dDef.CoinReward),
 				Success = true,
 				Golden = true,
 			})
 		elseif action == "ClaimContract" then
-			local curC = playerContract[player]
-			local cDef = CONTRACTS[curC.Id]
-			if not cDef or not curC.Ready then
+			local dDef = ALL_DAILIES_BY_ID[dState.ActiveDailyId]
+			if not dDef or dState.Progress < dDef.GoalCount or dState.CompletedIds[dDef.Id] then
 				return
 			end
-			GameLoop.AddCoins(player, cDef.CoinReward)
-			playerContract[player] = { Id = "", Progress = 0, Ready = false }
+			GameLoop.AddCoins(player, dDef.CoinReward)
+			dState.CompletedIds[dDef.Id] = true
+			dState.ActiveDailyId = ""
+			dState.Progress = 0
 			persistToDataStore(player, false)
 			QuestService.SyncTracker(player)
 			QuestService.OpenMissionBoard(player)
 			Remotes.Get("VendorNotify"):FireClient(player, {
-				Text = string.format("¡Contrato '%s' cobrado! +%d Monedas", cDef.Title, cDef.CoinReward),
+				Text = string.format("¡Diaria [%s] '%s' cobrada! +%d Monedas", dDef.Grade, dDef.Title, dDef.CoinReward),
 				Success = true,
 				Golden = true,
 			})
 		elseif action == "AbandonContract" then
-			local curC = playerContract[player]
-			if curC.Id ~= "" then
-				playerContract[player] = { Id = "", Progress = 0, Ready = false }
+			if dState.ActiveDailyId ~= "" then
+				dState.ActiveDailyId = ""
+				dState.Progress = 0
 				persistToDataStore(player, false)
 				QuestService.SyncTracker(player)
 				QuestService.OpenMissionBoard(player)
 				Remotes.Get("VendorNotify"):FireClient(player, {
-					Text = "Contrato abandonado. Puedes elegir otro en el Tablero.",
+					Text = "Misión diaria abandonada. Puedes elegir otra del Tablero.",
 					Success = true,
 				})
+			end
+		end
+	end)
+
+	-- Vigilante automático de cambio de día (cada 24 horas refresca las misiones diarias)
+	task.spawn(function()
+		local lastSeed = getCurrentDaySeed()
+		while true do
+			task.wait(30)
+			local curSeed = getCurrentDaySeed()
+			if curSeed ~= lastSeed then
+				lastSeed = curSeed
+				for _, plr in ipairs(Players:GetPlayers()) do
+					ensurePlayerMaps(plr)
+					QuestService.SyncTracker(plr)
+				end
 			end
 		end
 	end)

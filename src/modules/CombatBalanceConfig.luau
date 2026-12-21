@@ -242,9 +242,25 @@ end
 
 -- ============================================================================
 -- 3. SISTEMA DE FORJA Y ASCENSIÓN DE ARMAS Y ARMADURAS (1.0 -> 5.0)
+--    - Escalado por rareza: Common 1.0x | Rare 1.4x | Epic 1.9x | Legendary 2.5x
 --    - Subniveles (X.0 -> X.5): Plata + Monedas
 --    - Ascensiones (X.5 -> (X+1).0): 1, 2, 3, 5 Constelaciones del Abismo + Plata + Monedas
 -- ============================================================================
+CombatBalanceConfig.RARITY_FORGE_MULT = {
+	Common = 1.0,
+	Rare = 1.4,
+	Epic = 1.9,
+	Legendary = 2.5,
+	Celestial = 2.5,
+}
+
+function CombatBalanceConfig.GetForgeRarityMultiplier(rarity: string?): number
+	if type(rarity) == "string" and CombatBalanceConfig.RARITY_FORGE_MULT[rarity] then
+		return CombatBalanceConfig.RARITY_FORGE_MULT[rarity]
+	end
+	return 1.0
+end
+
 local ASCENSION_COSTS: { [number]: { Constellations: number, Silver: number, Coins: number } } = {
 	[1] = { Constellations = 1, Silver = 8, Coins = 400 },   -- 1.5 -> 2.0 (Ascensión I)
 	[2] = { Constellations = 2, Silver = 14, Coins = 900 },  -- 2.5 -> 3.0 (Ascensión II)
@@ -275,17 +291,20 @@ end
 
 CombatBalanceConfig.FormatEquipmentLevel = CombatBalanceConfig.FormatWeaponLevel
 
-function CombatBalanceConfig.GetNextWeaponUpgrade(tier: number, sub: number): UpgradeCost?
+function CombatBalanceConfig.GetNextWeaponUpgrade(tier: number, sub: number, rarity: string?): UpgradeCost?
 	local norm = CombatBalanceConfig.NormalizeWeaponLevel({ Tier = tier, Sub = sub })
 	if norm.Tier >= 5 then
 		return nil -- 5.0 = Tope Máximo
 	end
 
+	local mult = CombatBalanceConfig.GetForgeRarityMultiplier(rarity)
 	if norm.Sub < 5 then
-		-- Mejora normal de subnivel (ej. 1.0 -> 1.1 ... 1.4 -> 1.5): Plata + Monedas
+		-- Mejora normal de subnivel (ej. 1.0 -> 1.1 ... 1.4 -> 1.5): Plata + Monedas escaladas por rareza
 		local nextSub = norm.Sub + 1
-		local silverCost = (norm.Tier * 2) + norm.Sub -- Tier 1: 2..6 | Tier 2: 4..8 | Tier 3: 6..10 | Tier 4: 8..12
-		local coinCost = math.floor((60 + (norm.Tier - 1) * 110 + norm.Sub * 30) * (1 + (norm.Tier - 1) * 0.25))
+		local baseSilver = (norm.Tier * 2) + norm.Sub
+		local baseCoins = math.floor((60 + (norm.Tier - 1) * 110 + norm.Sub * 30) * (1 + (norm.Tier - 1) * 0.25))
+		local silverCost = math.max(1, math.floor(baseSilver * mult + 0.5))
+		local coinCost = math.max(10, math.floor(baseCoins * mult + 0.5))
 		return {
 			IsAscension = false,
 			AscensionNumber = 0,
@@ -304,15 +323,17 @@ function CombatBalanceConfig.GetNextWeaponUpgrade(tier: number, sub: number): Up
 			return nil
 		end
 		local nextTier = norm.Tier + 1
+		local silverCost = math.max(1, math.floor(asc.Silver * mult + 0.5))
+		local coinCost = math.max(50, math.floor(asc.Coins * mult + 0.5))
 		return {
 			IsAscension = true,
 			AscensionNumber = norm.Tier,
 			NextTier = nextTier,
 			NextSub = 0,
 			NextLabel = string.format("%d.0", nextTier),
-			Coins = asc.Coins,
-			Silver = asc.Silver,
-			NormalMaterials = asc.Silver,
+			Coins = coinCost,
+			Silver = silverCost,
+			NormalMaterials = silverCost,
 			Constellations = asc.Constellations,
 		}
 	end
@@ -320,15 +341,45 @@ end
 
 CombatBalanceConfig.GetNextEquipmentUpgrade = CombatBalanceConfig.GetNextWeaponUpgrade
 
+-- Calcula la Plata total invertida en forjar un ítem desde 1.0 hasta (tier, sub) según su rareza
+function CombatBalanceConfig.ComputeTotalInvestedSilver(tier: number, sub: number, rarity: string?): number
+	local target = CombatBalanceConfig.NormalizeWeaponLevel({ Tier = tier, Sub = sub })
+	local curT, curS = 1, 0
+	local totalSilver = 0
+	local safety = 0
+	while (curT < target.Tier or (curT == target.Tier and curS < target.Sub)) and safety < 40 do
+		safety += 1
+		local step = CombatBalanceConfig.GetNextWeaponUpgrade(curT, curS, rarity)
+		if not step then
+			break
+		end
+		totalSilver += step.Silver
+		curT = step.NextTier
+		curS = step.NextSub
+	end
+	return totalSilver
+end
+
+-- Fórmula oficial de venta: 40% Monedas base + 50% Plata invertida en forja + 0 Constelaciones
+function CombatBalanceConfig.ComputeSellRefund(basePrice: number, tier: number, sub: number, rarity: string?): { Coins: number, Silver: number, Constellations: number }
+	local safeBase = math.max(0, math.floor(basePrice or 0))
+	local investedSilver = CombatBalanceConfig.ComputeTotalInvestedSilver(tier, sub, rarity)
+	return {
+		Coins = math.floor(safeBase * 0.40),
+		Silver = math.floor(investedSilver * 0.50),
+		Constellations = 0,
+	}
+end
+
 function CombatBalanceConfig.ComputeEffectiveWeaponStats(baseDef: { Damage: number, CritChance: number?, AttackSpeed: number }, tier: number, sub: number): EffectiveWeaponStats
 	local norm = CombatBalanceConfig.NormalizeWeaponLevel({ Tier = tier, Sub = sub })
 	local ascensions = norm.Tier - 1
 	local totalSublevels = (norm.Tier - 1) * 5 + norm.Sub
 	local isMax = (norm.Tier >= 5)
-	local maxBonus = if isMax then 0.04 else 0.0
 
-	-- Aumento de daño notable + aumento de subestadísticas (crítico y velocidad) moderado y equilibrado
-	local effDamage = math.max(1, math.floor(baseDef.Damage * (1 + 0.05 * totalSublevels + 0.12 * ascensions + maxBonus)))
+	-- Maestría 5.0: +5% daño final extra real al alcanzar 5.0
+	local baseScaled = baseDef.Damage * (1 + 0.05 * totalSublevels + 0.12 * ascensions)
+	local effDamage = math.max(1, math.floor(baseScaled * (if isMax then 1.05 else 1.0)))
 	local baseCrit = baseDef.CritChance or 0.05
 	local effCrit = math.min(0.65, baseCrit + (0.0025 * totalSublevels) + (0.006 * ascensions))
 	local effSpeed = (baseDef.AttackSpeed or 1.0) + (0.004 * totalSublevels) + (0.012 * ascensions)
@@ -356,11 +407,11 @@ function CombatBalanceConfig.ComputeEffectiveArmorStats(baseDef: { MaxHPBonus: n
 
 	local baseHP = baseDef.MaxHPBonus or 0
 	local baseDefPct = baseDef.DefenseBonus or 0
-	-- Vida extra escala de forma notable (incluso en Peregrino base 0 -> gana +6 HP/subnivel + 15 HP/ascensión)
 	local hpGain = math.floor(totalSublevels * 6 + ascensions * 16 + baseHP * (0.045 * totalSublevels + 0.10 * ascensions))
 	local effHP = baseHP + hpGain + (if isMax then 20 else 0)
-	-- Defensa extra crece de forma moderada y equilibrada (tope de armadura 0.40)
-	local effDef = math.min(0.40, baseDefPct + (0.003 * totalSublevels) + (0.010 * ascensions))
+	-- Maestría 5.0: +3% reducción de daño extra (respetando el tope global de defensa)
+	local masteryDef = if isMax then 0.03 else 0.0
+	local effDef = math.min(CombatBalanceConfig.PLAYER_DEFENSE_CAP, baseDefPct + (0.003 * totalSublevels) + (0.010 * ascensions) + masteryDef)
 
 	return {
 		Tier = norm.Tier,

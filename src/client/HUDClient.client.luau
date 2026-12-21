@@ -519,6 +519,147 @@ end
 local charRailBtn, charBtnLabel = createMenuRailButton(2, "CharacterRailBtn", "Personaje", "C", "Character")
 createMenuRailButton(3, "InventoryRailBtn", "Inventario", "B", "Inventory")
 
+-- 3 Botones promocionales temáticos dark-fantasy colonial/dorado: TIENDA ROBUX, MISIONES (con badge rojo), CÓDIGOS
+local function createPromoRailButton(order: number, name: string, label: string, tagText: string?, borderCol: Color3, bgCol: Color3, onClick: () -> ()): (TextButton, UIStroke)
+	local holder = Instance.new("Frame")
+	holder.Name = name .. "Holder"
+	holder.LayoutOrder = order
+	holder.Size = UDim2.new(0, 148, 0, 36)
+	holder.BackgroundTransparency = 1
+	holder.Parent = leftRail
+
+	local btn = Instance.new("TextButton")
+	btn.Name = name
+	btn.Size = UDim2.new(1, 0, 1, 0)
+	btn.BackgroundColor3 = bgCol
+	btn.BackgroundTransparency = 0.12
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = false
+	btn.Text = ""
+	btn.Parent = holder
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+
+	local st = Instance.new("UIStroke")
+	st.Color = borderCol
+	st.Thickness = 1.6
+	st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	st.Parent = btn
+
+	local txt = Instance.new("TextLabel")
+	txt.Size = UDim2.new(1, -14, 1, 0)
+	txt.Position = UDim2.new(0, 10, 0, 0)
+	txt.BackgroundTransparency = 1
+	txt.TextXAlignment = Enum.TextXAlignment.Left
+	txt.Font = Enum.Font.FredokaOne
+	txt.TextSize = 13
+	txt.TextColor3 = Color3.fromRGB(255, 242, 206)
+	txt.Text = label
+	txt.Parent = btn
+	local tSt = Instance.new("UIStroke")
+	tSt.Color = Color3.fromRGB(10, 10, 14)
+	tSt.Thickness = 1.4
+	tSt.Parent = txt
+
+	if tagText and tagText ~= "" then
+		local pill = Instance.new("TextLabel")
+		pill.AnchorPoint = Vector2.new(1, 0.5)
+		pill.Position = UDim2.new(1, -6, 0.5, 0)
+		pill.Size = UDim2.new(0, 48, 0, 16)
+		pill.BackgroundColor3 = Color3.fromRGB(196, 36, 46)
+		pill.BorderSizePixel = 0
+		pill.Font = Enum.Font.GothamBlack
+		pill.TextSize = 8
+		pill.TextColor3 = Color3.fromRGB(255, 244, 212)
+		pill.Text = tagText
+		pill.Parent = btn
+		Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 4)
+	end
+
+	btn.MouseButton1Click:Connect(onClick)
+	return btn, st
+end
+
+local robuxRailBtn, robuxStroke = createPromoRailButton(
+	4,
+	"RobuxShopRailBtn",
+	"TIENDA R$",
+	"OFERTAS",
+	Color3.fromRGB(245, 192, 56),
+	Color3.fromRGB(48, 16, 24),
+	function()
+		local cur = tostring(player:GetAttribute("ActiveMenuPanel") or "")
+		player:SetAttribute("ActiveMenuPanel", if cur == "RobuxShop" then "" else "RobuxShop")
+	end
+)
+
+local missionsRailBtn = createPromoRailButton(
+	5,
+	"MissionsRailBtn",
+	"MISIONES",
+	nil,
+	Color3.fromRGB(218, 170, 56),
+	Color3.fromRGB(24, 22, 34),
+	function()
+		Remotes.Get("MissionBoardAction"):FireServer({ Action = "OpenFromHUD" })
+	end
+)
+
+local missionsBadge = Instance.new("Frame")
+missionsBadge.Name = "MissionsNotifBadge"
+missionsBadge.AnchorPoint = Vector2.new(0.5, 0.5)
+missionsBadge.Position = UDim2.new(1, -4, 0, 4)
+missionsBadge.Size = UDim2.new(0, 22, 0, 22)
+missionsBadge.BackgroundColor3 = Color3.fromRGB(235, 42, 52)
+missionsBadge.BorderSizePixel = 0
+missionsBadge.Visible = false
+missionsBadge.ZIndex = 8
+missionsBadge.Parent = missionsRailBtn
+Instance.new("UICorner", missionsBadge).CornerRadius = UDim.new(1, 0)
+local mbSt = Instance.new("UIStroke")
+mbSt.Color = Color3.fromRGB(10, 10, 14)
+mbSt.Thickness = 2
+mbSt.Parent = missionsBadge
+local mbLbl = Instance.new("TextLabel")
+mbLbl.Size = UDim2.new(1, 0, 1, 0)
+mbLbl.BackgroundTransparency = 1
+mbLbl.Font = Enum.Font.FredokaOne
+mbLbl.TextSize = 11
+mbLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+mbLbl.Text = "0"
+mbLbl.ZIndex = 9
+mbLbl.Parent = missionsBadge
+
+local function syncMissionsBadge()
+	local n = math.max(0, math.floor(tonumber(player:GetAttribute("MissionsBadgeCount")) or 0))
+	missionsBadge.Visible = (n > 0)
+	mbLbl.Text = tostring(n)
+end
+player:GetAttributeChangedSignal("MissionsBadgeCount"):Connect(syncMissionsBadge)
+syncMissionsBadge()
+
+createPromoRailButton(
+	6,
+	"PromoCodesRailBtn",
+	"CÓDIGOS",
+	nil,
+	Color3.fromRGB(152, 128, 214),
+	Color3.fromRGB(24, 20, 36),
+	function()
+		local cur = tostring(player:GetAttribute("ActiveMenuPanel") or "")
+		player:SetAttribute("ActiveMenuPanel", if cur == "PromoCodes" then "" else "PromoCodes")
+	end
+)
+
+-- Pulso dorado sutil en TIENDA R$
+task.spawn(function()
+	while robuxStroke.Parent do
+		TweenService:Create(robuxStroke, TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Thickness = 2.4 }):Play()
+		task.wait(1.1)
+		TweenService:Create(robuxStroke, TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Thickness = 1.4 }):Play()
+		task.wait(1.1)
+	end
+end)
+
 -- Globo rojo de notificación estilo Blox Fruits (solo visible cuando PuntosDisponibles > 0)
 local statNotifBadge = Instance.new("Frame")
 statNotifBadge.Name = "StatPointsNotifBadge"

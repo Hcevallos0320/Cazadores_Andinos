@@ -254,16 +254,13 @@ function PlayerDataService.LoadPlayer(player: Player)
 		player,
 		questsMap,
 		if type(data.QuestProgress) == "table" then data.QuestProgress else nil,
-		if type(data.ActiveContract) == "table" then data.ActiveContract else nil
+		if type(data.ActiveContract) == "table" then data.ActiveContract else nil,
+		if type(data.DailyQuestData) == "table" then data.DailyQuestData else nil
 	)
 
 	local ownedArmorsList: { string }? = if type(data.OwnedArmors) == "table" then data.OwnedArmors else nil
-	local eqArmorStr = tostring(data.EquippedArmor or "")
-	if string.sub(eqArmorStr, 1, 6) == "Armor_" then
-		ArmorService.ApplySavedData(player, ownedArmorsList, eqArmorStr)
-	else
-		ArmorService.ApplySavedData(player, ownedArmorsList, "")
-	end
+	local eqArmorStr = tostring(data.EquippedArmor or "PeregrinoParamo")
+	ArmorService.ApplySavedData(player, ownedArmorsList, eqArmorStr)
 
 	PlayerDataService.SyncUI(player)
 end
@@ -282,10 +279,17 @@ function PlayerDataService.AddMaterial(player: Player, materialName: string, amo
 	if type(data.Materials) ~= "table" then
 		data.Materials = {}
 	end
+	local addAmount = math.floor(amount)
+	if materialName == "Plata" and addAmount > 0 and player:GetAttribute("HasPass_DoubleSilver") == true then
+		addAmount *= 2
+	end
 	local cur = tonumber(data.Materials[materialName]) or 0
-	local nextVal = math.max(0, cur + math.floor(amount))
+	local nextVal = math.max(0, cur + addAmount)
 	data.Materials[materialName] = nextVal
 	PlayerDataService.CommitData(player, data)
+	if materialName == "Plata" and addAmount > 0 and QuestService.OnSilverCollected then
+		QuestService.OnSilverCollected(player, addAmount)
+	end
 	return nextVal
 end
 

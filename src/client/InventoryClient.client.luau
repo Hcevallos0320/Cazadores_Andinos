@@ -14,6 +14,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local WeaponConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponConfig"))
+local ArmorCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ArmorCatalog"))
 local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
 
 local player = Players.LocalPlayer
@@ -102,10 +103,23 @@ type ArmorDef = {
 	Rarity: RarityKey,
 	BonusHP: number,
 	BonusDefPct: number,
+	BonusStamina: number?,
 	Description: string,
 	PrimaryColor: Color3,
 	TrimColor: Color3,
 	GemColor: Color3,
+}
+
+local REAL_ARMOR_RARITIES: { [string]: RarityKey } = {
+	Armor_01_RondadorQuito = "Common",
+	Armor_02_GuerreroCaranqui = "Common",
+	Armor_03_TercioReal = "Rare",
+	Armor_04_ChamanYachak = "Rare",
+	Armor_05_InquisidorVoto = "Epic",
+	Armor_06_CaciqueAbismo = "Epic",
+	Armor_07_IntiReySol = "Legendary",
+	Armor_08_ConquistadorReal = "Legendary",
+	Armor_09_SincretismoDemoniaco = "Legendary",
 }
 
 local ARMOR_CATALOG: { [string]: ArmorDef } = {
@@ -158,6 +172,38 @@ local ARMOR_CATALOG: { [string]: ArmorDef } = {
 		GemColor = Color3.fromRGB(245, 42, 62),
 	},
 }
+
+-- Inyectar las 9 armaduras reales desde ArmorCatalog preservando sus stats/substats y pasivas intactas
+for _, aDef in ipairs(ArmorCatalog.List) do
+	local accent = Color3.fromRGB(aDef.AccentColor[1], aDef.AccentColor[2], aDef.AccentColor[3])
+	local extras: { string } = {}
+	if aDef.Stats.BonusStamina > 0 then
+		table.insert(extras, string.format("+%d Estamina", aDef.Stats.BonusStamina))
+	end
+	if aDef.Stats.BonusSkillDmg > 0 then
+		table.insert(extras, string.format("+%d%% Daño Hab.", math.floor(aDef.Stats.BonusSkillDmg * 100 + 0.5)))
+	end
+	if aDef.Stats.SkillCooldownReduction > 0 then
+		table.insert(extras, string.format("-%d%% CD Hab.", math.floor(aDef.Stats.SkillCooldownReduction * 100 + 0.5)))
+	end
+	for _, p in ipairs(aDef.Passives) do
+		table.insert(extras, p.Name .. ": " .. p.Description)
+	end
+	local desc = aDef.Lore .. (if #extras > 0 then ("\n" .. table.concat(extras, "  •  ")) else "")
+	ARMOR_CATALOG[aDef.Id] = {
+		Id = aDef.Id,
+		Name = aDef.Name,
+		ShortName = aDef.Name,
+		Rarity = REAL_ARMOR_RARITIES[aDef.Id] or "Rare",
+		BonusHP = aDef.Stats.BonusHP,
+		BonusDefPct = math.floor(aDef.Stats.BonusDefense * 100 + 0.5),
+		BonusStamina = aDef.Stats.BonusStamina,
+		Description = desc,
+		PrimaryColor = accent,
+		TrimColor = accent,
+		GemColor = accent,
+	}
+end
 
 type PotionDef = {
 	Id: string,
@@ -444,39 +490,35 @@ local function cloneRealWeaponModel(weaponId: string): Model?
 	return wrap
 end
 
+local LEGACY_ARMOR_MODEL_MAP: { [string]: string } = {
+	PeregrinoParamo = "Armor_01_RondadorQuito",
+	ArmaduraExplorador = "Armor_02_GuerreroCaranqui",
+	ArmaduraBasilica = "Armor_03_TercioReal",
+	ArmaduraCotopaxi = "Armor_06_CaciqueAbismo",
+	ArmaduraAbismoIwia = "Armor_09_SincretismoDemoniaco",
+}
+
+-- Clona el modelo 3D real importado desde ReplicatedStorage.Assets.Armors (sin cubos provisionales)
 local function buildProceduralArmorModel(def: ArmorDef): Model
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local armorsFolder = assets and assets:FindFirstChild("Armors")
+	local modelName = LEGACY_ARMOR_MODEL_MAP[def.Id] or def.Id
+	local tpl = armorsFolder and (armorsFolder:FindFirstChild(modelName) or armorsFolder:FindFirstChild("Armor_01_RondadorQuito"))
+
 	local m = Instance.new("Model")
-	m.Name = def.Id .. "_3D"
-
-	local function makePart(size: Vector3, cf: CFrame, color: Color3, mat: Enum.Material, shape: Enum.PartType?): Part
-		local p = Instance.new("Part")
-		p.Size = size
-		p.CFrame = cf
-		p.Color = color
-		p.Material = mat
-		if shape then p.Shape = shape end
-		p.Anchored = true
-		p.CanCollide = false
-		p.Parent = m
-		return p
+	m.Name = def.Id .. "_Real3D"
+	if tpl then
+		local clone = tpl:Clone()
+		sanitizeModelForViewport(clone)
+		if clone:IsA("Model") then
+			for _, child in ipairs(clone:GetChildren()) do
+				child.Parent = m
+			end
+			clone:Destroy()
+		elseif clone:IsA("BasePart") then
+			clone.Parent = m
+		end
 	end
-
-	-- Coraza principal
-	makePart(Vector3.new(2.2, 2.3, 1.15), CFrame.new(0, 0.2, 0), def.PrimaryColor, Enum.Material.Metal)
-	-- Peto biselado frontal + ribete dorado
-	makePart(Vector3.new(1.85, 1.6, 0.35), CFrame.new(0, 0.45, -0.52), def.TrimColor, Enum.Material.Metal)
-	makePart(Vector3.new(1.5, 1.25, 0.28), CFrame.new(0, 0.45, -0.58), def.PrimaryColor, Enum.Material.Metal)
-	-- Gema / emblema solar central
-	makePart(Vector3.new(0.55, 0.55, 0.32), CFrame.new(0, 0.55, -0.68) * CFrame.Angles(0, 0, math.rad(45)), def.GemColor, Enum.Material.Neon)
-	-- Hombreras angulares
-	makePart(Vector3.new(0.95, 0.85, 1.3), CFrame.new(-1.45, 0.95, 0) * CFrame.Angles(0, 0, math.rad(18)), def.TrimColor, Enum.Material.Metal)
-	makePart(Vector3.new(0.95, 0.85, 1.3), CFrame.new(1.45, 0.95, 0) * CFrame.Angles(0, 0, math.rad(-18)), def.TrimColor, Enum.Material.Metal)
-	-- Cinturón y faldón táctico
-	makePart(Vector3.new(2.3, 0.42, 1.28), CFrame.new(0, -1.05, 0), def.TrimColor, Enum.Material.Metal)
-	makePart(Vector3.new(1.9, 0.75, 1.05), CFrame.new(0, -1.55, 0), def.PrimaryColor, Enum.Material.Fabric)
-	-- Cuello / gorguera
-	makePart(Vector3.new(1.1, 0.42, 1.0), CFrame.new(0, 1.5, 0), def.TrimColor, Enum.Material.Metal)
-
 	return m
 end
 
@@ -701,17 +743,17 @@ local function mountModelInViewport(
 	end
 
 	local _, finalSize = model:GetBoundingBox()
-	local radius = math.max(finalSize.Magnitude * 0.5, maxDim * 0.58)
-	local dist = radius * 2.45
+	local radius = math.max(finalSize.Magnitude * 0.5, maxDim * 0.55)
+	local dist = radius * 2.1
 
 	local cam = Instance.new("Camera")
 	cam.FieldOfView = 38
-	cam.CFrame = CFrame.lookAt(Vector3.new(0, radius * 0.08, dist), Vector3.new(0, 0, 0))
+	cam.CFrame = CFrame.lookAt(Vector3.new(0, radius * 0.12, dist), Vector3.new(0, 0, 0))
 	cam.Parent = vp
 	vp.CurrentCamera = cam
-	vp.Ambient = Color3.fromRGB(165, 160, 175)
-	vp.LightColor = lightColor
-	vp.LightDirection = Vector3.new(-0.55, -0.75, -0.85)
+	vp.Ambient = Color3.fromRGB(185, 178, 168)
+	vp.LightColor = Color3.fromRGB(255, 238, 208):Lerp(lightColor, 0.35)
+	vp.LightDirection = Vector3.new(-0.6, -0.7, -1.0)
 
 	return model, cam, dist
 end

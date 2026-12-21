@@ -28,6 +28,7 @@ local REMOTE_NAMES = {
 	"MissionBoardOpen",
 	"MissionBoardAction",
 	"MissionTrackerUpdate",
+	"QuestSyncEvent",
 	"ShowcaseControl",
 	"DamaTapadaKillCinematic",
 	"DoorDialogue",

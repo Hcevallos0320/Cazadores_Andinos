@@ -17,6 +17,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local WeaponConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponConfig"))
+local ArmorCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ArmorCatalog"))
 local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
 
 local player = Players.LocalPlayer
@@ -159,10 +160,26 @@ type ArmorMeta = {
 	Rarity: RarityKey,
 	MaxHPBonus: number,
 	DefenseBonus: number,
+	BonusStamina: number?,
+	BonusSkillDmg: number?,
+	SkillCooldownReduction: number?,
+	PassivesText: string?,
 	Description: string,
 	PrimaryColor: Color3,
 	TrimColor: Color3,
 	GemColor: Color3,
+}
+
+local REAL_ARMOR_RARITIES: { [string]: RarityKey } = {
+	Armor_01_RondadorQuito = "Common",
+	Armor_02_GuerreroCaranqui = "Common",
+	Armor_03_TercioReal = "Rare",
+	Armor_04_ChamanYachak = "Rare",
+	Armor_05_InquisidorVoto = "Epic",
+	Armor_06_CaciqueAbismo = "Epic",
+	Armor_07_IntiReySol = "Legendary",
+	Armor_08_ConquistadorReal = "Legendary",
+	Armor_09_SincretismoDemoniaco = "Legendary",
 }
 
 local ARMOR_META: { [string]: ArmorMeta } = {
@@ -215,6 +232,37 @@ local ARMOR_META: { [string]: ArmorMeta } = {
 		GemColor = Color3.fromRGB(245, 42, 62),
 	},
 }
+
+-- Inyectar las 9 armaduras reales desde ArmorCatalog preservando 100% sus stats/substats y pasivas originales
+for _, aDef in ipairs(ArmorCatalog.List) do
+	local accent = Color3.fromRGB(aDef.AccentColor[1], aDef.AccentColor[2], aDef.AccentColor[3])
+	local extraParts: { string } = {}
+	if aDef.Stats.BonusSkillDmg > 0 then
+		table.insert(extraParts, string.format("+%d%% Daño Hab.", math.floor(aDef.Stats.BonusSkillDmg * 100 + 0.5)))
+	end
+	if aDef.Stats.SkillCooldownReduction > 0 then
+		table.insert(extraParts, string.format("-%d%% CD Hab.", math.floor(aDef.Stats.SkillCooldownReduction * 100 + 0.5)))
+	end
+	for _, p in ipairs(aDef.Passives) do
+		table.insert(extraParts, p.Name .. ": " .. p.Description)
+	end
+	ARMOR_META[aDef.Id] = {
+		Id = aDef.Id,
+		Name = aDef.Name,
+		ShortName = aDef.Name,
+		Rarity = REAL_ARMOR_RARITIES[aDef.Id] or "Rare",
+		MaxHPBonus = aDef.Stats.BonusHP,
+		DefenseBonus = aDef.Stats.BonusDefense,
+		BonusStamina = aDef.Stats.BonusStamina,
+		BonusSkillDmg = aDef.Stats.BonusSkillDmg,
+		SkillCooldownReduction = aDef.Stats.SkillCooldownReduction,
+		PassivesText = if #extraParts > 0 then table.concat(extraParts, "  •  ") else nil,
+		Description = aDef.Lore,
+		PrimaryColor = accent,
+		TrimColor = accent,
+		GemColor = accent,
+	}
+end
 
 local function formatNumber(n: number): string
 	local rounded = math.floor(n)
@@ -423,27 +471,36 @@ local function cloneRealWeaponModel(weaponId: string): Model?
 	return wrap
 end
 
+local LEGACY_ARMOR_MODEL_MAP: { [string]: string } = {
+	PeregrinoParamo = "Armor_01_RondadorQuito",
+	ArmaduraExplorador = "Armor_02_GuerreroCaranqui",
+	ArmaduraBasilica = "Armor_03_TercioReal",
+	ArmaduraCotopaxi = "Armor_06_CaciqueAbismo",
+	ArmaduraAbismoIwia = "Armor_09_SincretismoDemoniaco",
+}
+
+-- Clona el modelo 3D real importado desde ReplicatedStorage.Assets.Armors (cero cubos provisionales)
 local function buildArmor3D(meta: ArmorMeta): Model
-	local m = Instance.new("Model")
-	local function mk(sz: Vector3, cf: CFrame, col: Color3, mat: Enum.Material)
-		local p = Instance.new("Part")
-		p.Size = sz
-		p.CFrame = cf
-		p.Color = col
-		p.Material = mat
-		p.Anchored = true
-		p.CanCollide = false
-		p.Parent = m
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local armorsFolder = assets and assets:FindFirstChild("Armors")
+	local modelName = LEGACY_ARMOR_MODEL_MAP[meta.Id] or meta.Id
+	local tpl = armorsFolder and (armorsFolder:FindFirstChild(modelName) or armorsFolder:FindFirstChild("Armor_01_RondadorQuito"))
+
+	local wrap = Instance.new("Model")
+	wrap.Name = meta.Id .. "_Real3D"
+	if tpl then
+		local clone = tpl:Clone()
+		sanitizeForViewport(clone)
+		if clone:IsA("Model") then
+			for _, child in ipairs(clone:GetChildren()) do
+				child.Parent = wrap
+			end
+			clone:Destroy()
+		elseif clone:IsA("BasePart") then
+			clone.Parent = wrap
+		end
 	end
-	mk(Vector3.new(2.2, 2.3, 1.15), CFrame.new(0, 0.2, 0), meta.PrimaryColor, Enum.Material.Metal)
-	mk(Vector3.new(1.85, 1.6, 0.35), CFrame.new(0, 0.45, -0.52), meta.TrimColor, Enum.Material.Metal)
-	mk(Vector3.new(1.5, 1.25, 0.28), CFrame.new(0, 0.45, -0.58), meta.PrimaryColor, Enum.Material.Metal)
-	mk(Vector3.new(0.55, 0.55, 0.32), CFrame.new(0, 0.55, -0.68) * CFrame.Angles(0, 0, math.rad(45)), meta.GemColor, Enum.Material.Neon)
-	mk(Vector3.new(0.95, 0.85, 1.3), CFrame.new(-1.45, 0.95, 0) * CFrame.Angles(0, 0, math.rad(18)), meta.TrimColor, Enum.Material.Metal)
-	mk(Vector3.new(0.95, 0.85, 1.3), CFrame.new(1.45, 0.95, 0) * CFrame.Angles(0, 0, math.rad(-18)), meta.TrimColor, Enum.Material.Metal)
-	mk(Vector3.new(2.3, 0.42, 1.28), CFrame.new(0, -1.05, 0), meta.TrimColor, Enum.Material.Metal)
-	mk(Vector3.new(1.9, 0.75, 1.05), CFrame.new(0, -1.55, 0), meta.PrimaryColor, Enum.Material.Fabric)
-	return m
+	return wrap
 end
 
 local function buildPotion3D(liquidColor: Color3): Model
@@ -560,17 +617,17 @@ local function mountModelInViewport(vp: ViewportFrame, model: Model, lightCol: C
 	end
 
 	local _, finalSize = model:GetBoundingBox()
-	local maxDim = math.max(finalSize.X, finalSize.Y, finalSize.Z, 1.2)
-	local dist = maxDim * 1.48
+	local radius = math.max(finalSize.Magnitude * 0.5, 0.75)
+	local dist = radius * 2.1
 
 	local cam = Instance.new("Camera")
 	cam.FieldOfView = 38
-	cam.CFrame = CFrame.lookAt(Vector3.new(0, maxDim * 0.12, dist), Vector3.new(0, 0, 0))
+	cam.CFrame = CFrame.lookAt(Vector3.new(0, radius * 0.14, dist), Vector3.new(0, 0, 0))
 	cam.Parent = vp
 	vp.CurrentCamera = cam
-	vp.Ambient = Color3.fromRGB(168, 174, 194)
-	vp.LightColor = lightCol
-	vp.LightDirection = Vector3.new(-0.7, -0.8, -1.0)
+	vp.Ambient = Color3.fromRGB(185, 178, 168)
+	vp.LightColor = Color3.fromRGB(255, 238, 208):Lerp(lightCol, 0.35)
+	vp.LightDirection = Vector3.new(-0.6, -0.7, -1.0)
 	return model
 end
 
@@ -1061,8 +1118,10 @@ statusMsgLbl.Visible = false
 statusMsgLbl.ZIndex = 15
 statusMsgLbl.Parent = infoCard
 
--- Botón grande táctil inferior con relieve 3D
+-- Botón grande táctil inferior con relieve 3D + Botón VENDER (cuando es equipo poseído)
 local currentPrimaryAction: (() -> ())? = nil
+local currentSellAction: (() -> ())? = nil
+
 local primaryBtn = create3DButton(
 	rightPane,
 	"ShopPrimaryActionBtn",
@@ -1080,6 +1139,202 @@ local primaryBtn = create3DButton(
 		end
 	end
 )
+
+local sellBtn = create3DButton(
+	rightPane,
+	"ShopSellActionBtn",
+	UDim2.new(0.38, -16, 0, 44),
+	UDim2.new(0.62, 4, 1, -54),
+	Color3.fromRGB(178, 36, 44),
+	Color3.fromRGB(118, 20, 26),
+	Color3.fromRGB(64, 10, 14),
+	"VENDER",
+	13,
+	16,
+	function()
+		if currentSellAction then
+			currentSellAction()
+		end
+	end
+)
+sellBtn.Wrap.Visible = false
+
+local CLIENT_ARMOR_PRICES: { [string]: number } = {
+	PeregrinoParamo = 0,
+	Armor_01_RondadorQuito = 800,
+	Armor_02_GuerreroCaranqui = 1000,
+	Armor_03_TercioReal = 2200,
+	Armor_04_ChamanYachak = 2900,
+	Armor_05_InquisidorVoto = 5200,
+	Armor_06_CaciqueAbismo = 6500,
+	Armor_07_IntiReySol = 10500,
+	Armor_08_ConquistadorReal = 12200,
+	Armor_09_SincretismoDemoniaco = 14000,
+}
+
+-- Modal de confirmación de venta (DisplayOrder = 16, siempre encima de la tienda)
+local confirmGui = Instance.new("ScreenGui")
+confirmGui.Name = "VendorSellConfirmGui"
+confirmGui.ResetOnSpawn = false
+confirmGui.IgnoreGuiInset = true
+confirmGui.DisplayOrder = 16
+confirmGui.Enabled = false
+confirmGui.Parent = playerGui
+
+local confirmBackdrop = Instance.new("TextButton")
+confirmBackdrop.Size = UDim2.new(1, 0, 1, 0)
+confirmBackdrop.BackgroundColor3 = Color3.fromRGB(4, 4, 8)
+confirmBackdrop.BackgroundTransparency = 0.35
+confirmBackdrop.Text = ""
+confirmBackdrop.AutoButtonColor = false
+confirmBackdrop.Parent = confirmGui
+
+local confirmBox = Instance.new("Frame")
+confirmBox.AnchorPoint = Vector2.new(0.5, 0.5)
+confirmBox.Position = UDim2.new(0.5, 0, 0.5, 0)
+confirmBox.Size = UDim2.new(0, 430, 0, 210)
+confirmBox.BackgroundColor3 = Color3.fromRGB(18, 16, 24)
+confirmBox.BorderSizePixel = 0
+confirmBox.Parent = confirmBackdrop
+Instance.new("UICorner", confirmBox).CornerRadius = UDim.new(0, 12)
+addBorderStroke(confirmBox, Color3.fromRGB(214, 168, 56), 2.2)
+
+local confirmTitle = Instance.new("TextLabel")
+confirmTitle.Size = UDim2.new(1, -24, 0, 34)
+confirmTitle.Position = UDim2.new(0, 12, 0, 12)
+confirmTitle.BackgroundTransparency = 1
+confirmTitle.Font = Enum.Font.Fondamento
+confirmTitle.TextSize = 22
+confirmTitle.TextColor3 = Color3.fromRGB(255, 224, 120)
+confirmTitle.Text = "CONFIRMAR VENTA DE EQUIPO"
+confirmTitle.Parent = confirmBox
+
+local confirmBody = Instance.new("TextLabel")
+confirmBody.Size = UDim2.new(1, -32, 0, 76)
+confirmBody.Position = UDim2.new(0, 16, 0, 52)
+confirmBody.BackgroundTransparency = 1
+confirmBody.Font = Enum.Font.GothamMedium
+confirmBody.TextSize = 14
+confirmBody.TextColor3 = Color3.fromRGB(240, 234, 222)
+confirmBody.TextWrapped = true
+confirmBody.Text = ""
+confirmBody.Parent = confirmBox
+
+local pendingSellPayload: { ItemId: string, Category: "Weapon" | "Armor" }? = nil
+local sellInFlight = false
+
+local confirmYesBtn = create3DButton(
+	confirmBox,
+	"ConfirmSellYesBtn",
+	UDim2.new(0.5, -18, 0, 42),
+	UDim2.new(0, 14, 1, -56),
+	Color3.fromRGB(185, 34, 42),
+	Color3.fromRGB(122, 18, 24),
+	Color3.fromRGB(64, 8, 12),
+	"CONFIRMAR VENTA",
+	13,
+	20,
+	function()
+		if sellInFlight or not pendingSellPayload then
+			return
+		end
+		sellInFlight = true
+		local payload = pendingSellPayload
+		confirmGui.Enabled = false
+		pendingSellPayload = nil
+
+		local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+		local sellFn = remotesFolder and remotesFolder:FindFirstChild("SellEquipment")
+		local ok, res = pcall(function()
+			if sellFn and sellFn:IsA("RemoteFunction") then
+				return sellFn:InvokeServer(payload.ItemId, payload.Category)
+			end
+			return { Success = false, Message = "Servicio de venta no disponible." }
+		end)
+		sellInFlight = false
+
+		if ok and type(res) == "table" then
+			showToast(tostring(res.Message or ""), res.Success == true, false)
+			if type(res.Coins) == "number" then shopState.Coins = res.Coins end
+			if type(res.Silver) == "number" then shopState.Silver = res.Silver end
+			if type(res.Constellations) == "number" then shopState.Constellations = res.Constellations end
+			if type(res.OwnedWeapons) == "table" then shopState.OwnedWeapons = res.OwnedWeapons end
+			if type(res.OwnedArmors) == "table" then shopState.OwnedArmors = res.OwnedArmors end
+			if type(res.WeaponLevels) == "table" then shopState.WeaponLevels = res.WeaponLevels end
+			if type(res.ArmorLevels) == "table" then shopState.ArmorLevels = res.ArmorLevels end
+			-- Actualizar flags Owned en shopState.Items
+			if res.Success then
+				for _, it in ipairs(shopState.Items) do
+					if (payload.Category == "Weapon" and it.WeaponId == payload.ItemId)
+						or (payload.Category == "Armor" and it.ArmorId == payload.ItemId) then
+						it.Owned = false
+						it.Equipped = false
+					end
+				end
+				selectedKey = ""
+			end
+			renderShop()
+		else
+			showToast("No se pudo completar la venta.", false, false)
+		end
+	end
+)
+
+local confirmCancelBtn = create3DButton(
+	confirmBox,
+	"ConfirmSellCancelBtn",
+	UDim2.new(0.5, -18, 0, 42),
+	UDim2.new(0.5, 4, 1, -56),
+	Color3.fromRGB(78, 76, 94),
+	Color3.fromRGB(50, 48, 62),
+	Color3.fromRGB(26, 24, 34),
+	"CANCELAR",
+	13,
+	20,
+	function()
+		confirmGui.Enabled = false
+		pendingSellPayload = nil
+	end
+)
+
+local function openSellConfirmModal(itemId: string, category: "Weapon" | "Armor", displayName: string, lvlLabel: string, refundCoins: number, refundSilver: number)
+	pendingSellPayload = { ItemId = itemId, Category = category }
+	confirmBody.Text = string.format(
+		"¿Vender %s (Nvl %s)?\nRecibirás: +%s Monedas y +%s Plata.\n(Las Constelaciones del Abismo no se reembolsan)",
+		displayName, lvlLabel, formatNumber(refundCoins), formatNumber(refundSilver)
+	)
+	confirmGui.Enabled = true
+end
+
+local function configureSellButton(show: boolean, itemId: string?, category: ("Weapon" | "Armor")?, displayName: string?, basePrice: number?, tier: number?, sub: number?, rarity: string?, isEquipped: boolean?)
+	if not show or not itemId or not category then
+		sellBtn.Wrap.Visible = false
+		currentSellAction = nil
+		primaryBtn.Wrap.Size = UDim2.new(1, -24, 0, 44)
+		return
+	end
+	primaryBtn.Wrap.Size = UDim2.new(0.62, -16, 0, 44)
+	sellBtn.Wrap.Visible = true
+
+	if itemId == "EstoqueColonial" or itemId == "PeregrinoParamo" then
+		currentSellAction = nil
+		sellBtn.SetTheme(Color3.fromRGB(64, 62, 74), Color3.fromRGB(44, 42, 52), Color3.fromRGB(24, 22, 30), "INICIAL", false)
+		return
+	end
+	if isEquipped then
+		currentSellAction = nil
+		sellBtn.SetTheme(Color3.fromRGB(64, 62, 74), Color3.fromRGB(44, 42, 52), Color3.fromRGB(24, 22, 30), "EQUIPADO", false)
+		return
+	end
+
+	local refund = CombatBalanceConfig.ComputeSellRefund(basePrice or 0, tier or 1, sub or 0, rarity)
+	local lvlLabel = CombatBalanceConfig.FormatEquipmentLevel(tier or 1, sub or 0)
+	local sellTxt = string.format("VENDER (+%s M)", formatNumber(refund.Coins))
+	currentSellAction = function()
+		openSellConfirmModal(itemId, category, displayName or itemId, lvlLabel, refund.Coins, refund.Silver)
+	end
+	sellBtn.SetTheme(Color3.fromRGB(178, 36, 44), Color3.fromRGB(118, 20, 26), Color3.fromRGB(64, 10, 14), sellTxt, true)
+end
 
 -- Toast flotante superior (incluye estilo dorado especial para Llave de la Basílica)
 local toast = Instance.new("TextLabel")
@@ -1241,12 +1496,12 @@ local function inspectForgeEntry(itemId: string, category: "Weapon" | "Armor")
 		local wDef = WeaponConfig.Get(itemId)
 		local wl = CombatBalanceConfig.NormalizeWeaponLevel(shopState.WeaponLevels[itemId])
 		local eff = CombatBalanceConfig.ComputeEffectiveWeaponStats(wDef, wl.Tier, wl.Sub)
-		local upg = CombatBalanceConfig.GetNextWeaponUpgrade(wl.Tier, wl.Sub)
+		local upg = CombatBalanceConfig.GetNextWeaponUpgrade(wl.Tier, wl.Sub, wDef.Rarity)
 
 		theme = RARITY_THEMES[resolveRarityKey(wDef.Rarity, wDef.IsRobux)]
 		detailNameLbl.Text = wDef.DisplayName
 		levelBadgeTop.Visible = true
-		levelBadgeTop.Text = if eff.IsMax then "MÁX 5.0" else ("Nvl " .. eff.LevelLabel)
+		levelBadgeTop.Text = if eff.IsMax then "★ MAESTRÍA 5.0" else ("Nvl " .. eff.LevelLabel)
 		descLbl.Text = wDef.Description .. "  •  " .. wDef.SubstatSummary
 
 		setStatBar(1, true, "DAÑO", eff.Damage / 110, tostring(eff.Damage), Color3.fromRGB(239, 68, 68), Color3.fromRGB(165, 28, 28))
@@ -1256,12 +1511,12 @@ local function inspectForgeEntry(itemId: string, category: "Weapon" | "Armor")
 		infoCard.Visible = true
 		if not upg then
 			infoCardStroke.Color = Color3.fromRGB(255, 215, 68)
-			infoHeadline.Text = "MÁXIMO 5.0 — ARMA ASCENDIDA AL MÁXIMO"
+			infoHeadline.Text = "★ MAESTRÍA 5.0 — +5% DAÑO FINAL + BRILLO DORADO"
 			infoHeadline.TextColor3 = Color3.fromRGB(255, 224, 98)
 			infoCompareLbl.Text = string.format("Daño Final: %d  |  Crít: %.1f%%  |  Mult: %.2fx", eff.Damage, eff.CritChance * 100, eff.CritMultiplier)
-			infoCostLbl.Text = "Esta arma ya alcanzó su límite máximo (5.0)."
+			infoCostLbl.Text = "Esta arma alcanzó la Maestría 5.0 (máximo)."
 			currentPrimaryAction = nil
-			primaryBtn.SetTheme(Color3.fromRGB(185, 142, 38), Color3.fromRGB(122, 88, 18), Color3.fromRGB(68, 48, 10), "MÁXIMO 5.0", false)
+			primaryBtn.SetTheme(Color3.fromRGB(185, 142, 38), Color3.fromRGB(122, 88, 18), Color3.fromRGB(68, 48, 10), "★ MAESTRÍA 5.0", false)
 		else
 			local nextEff = CombatBalanceConfig.ComputeEffectiveWeaponStats(wDef, upg.NextTier, upg.NextSub)
 			local canAfford = (shopState.Silver >= upg.Silver) and (shopState.Constellations >= upg.Constellations) and (shopState.Coins >= upg.Coins)
@@ -1303,33 +1558,42 @@ local function inspectForgeEntry(itemId: string, category: "Weapon" | "Armor")
 			end
 		end
 
+		configureSellButton(true, itemId, "Weapon", wDef.DisplayName, wDef.Price, wl.Tier, wl.Sub, wDef.Rarity, shopState.EquippedWeapon == itemId)
 		previewModel = cloneRealWeaponModel(itemId)
 		tiltDiagonal = true
 	else
 		local aMeta = ARMOR_META[itemId] or ARMOR_META.PeregrinoParamo
 		local al = CombatBalanceConfig.NormalizeEquipmentLevel(shopState.ArmorLevels[itemId])
 		local effA = CombatBalanceConfig.ComputeEffectiveArmorStats(aMeta, al.Tier, al.Sub)
-		local upg = CombatBalanceConfig.GetNextEquipmentUpgrade(al.Tier, al.Sub)
+		local upg = CombatBalanceConfig.GetNextEquipmentUpgrade(al.Tier, al.Sub, aMeta.Rarity)
 
 		theme = RARITY_THEMES[aMeta.Rarity]
 		detailNameLbl.Text = aMeta.Name
 		levelBadgeTop.Visible = true
-		levelBadgeTop.Text = if effA.IsMax then "MÁX 5.0" else ("Nvl " .. effA.LevelLabel)
+		levelBadgeTop.Text = if effA.IsMax then "★ MAESTRÍA 5.0" else ("Nvl " .. effA.LevelLabel)
 		descLbl.Text = aMeta.Description
 
 		setStatBar(1, true, "VIDA EXTRA", math.max(0.08, effA.MaxHPBonus / 340), "+" .. tostring(effA.MaxHPBonus) .. " HP", Color3.fromRGB(239, 68, 68), Color3.fromRGB(165, 28, 28))
 		setStatBar(2, true, "DEFENSA", math.max(0.08, (effA.DefenseBonus * 100) / 36), string.format("+%.1f%%", effA.DefenseBonus * 100), Color3.fromRGB(59, 130, 246), Color3.fromRGB(30, 64, 175))
-		setStatBar(3, false, "", 0, "", Color3.new(), Color3.new())
+		local stam = aMeta.BonusStamina or 0
+		if stam > 0 then
+			setStatBar(3, true, "ESTAMINA", math.clamp(stam / 45, 0.15, 1), "+" .. tostring(stam), Color3.fromRGB(34, 197, 94), Color3.fromRGB(21, 128, 61))
+		else
+			setStatBar(3, false, "", 0, "", Color3.new(), Color3.new())
+		end
+		if aMeta.PassivesText then
+			descLbl.Text = aMeta.Description .. "  •  " .. aMeta.PassivesText
+		end
 
 		infoCard.Visible = true
 		if not upg then
 			infoCardStroke.Color = Color3.fromRGB(255, 215, 68)
-			infoHeadline.Text = "MÁXIMO 5.0 — ARMADURA ASCENDIDA AL MÁXIMO"
+			infoHeadline.Text = "★ MAESTRÍA 5.0 — +3% REDUCCIÓN DE DAÑO EXTRA"
 			infoHeadline.TextColor3 = Color3.fromRGB(255, 224, 98)
 			infoCompareLbl.Text = string.format("Vida Extra: +%d HP  |  Defensa: +%.1f%%", effA.MaxHPBonus, effA.DefenseBonus * 100)
-			infoCostLbl.Text = "Esta armadura ya alcanzó su límite máximo (5.0)."
+			infoCostLbl.Text = "Esta armadura alcanzó la Maestría 5.0 (máximo)."
 			currentPrimaryAction = nil
-			primaryBtn.SetTheme(Color3.fromRGB(185, 142, 38), Color3.fromRGB(122, 88, 18), Color3.fromRGB(68, 48, 10), "MÁXIMO 5.0", false)
+			primaryBtn.SetTheme(Color3.fromRGB(185, 142, 38), Color3.fromRGB(122, 88, 18), Color3.fromRGB(68, 48, 10), "★ MAESTRÍA 5.0", false)
 		else
 			local nextEff = CombatBalanceConfig.ComputeEffectiveArmorStats(aMeta, upg.NextTier, upg.NextSub)
 			local canAfford = (shopState.Silver >= upg.Silver) and (shopState.Constellations >= upg.Constellations) and (shopState.Coins >= upg.Coins)
@@ -1370,6 +1634,7 @@ local function inspectForgeEntry(itemId: string, category: "Weapon" | "Armor")
 			end
 		end
 
+		configureSellButton(true, itemId, "Armor", aMeta.Name, CLIENT_ARMOR_PRICES[itemId] or 0, al.Tier, al.Sub, aMeta.Rarity, shopState.EquippedArmor == itemId)
 		previewModel = buildArmor3D(aMeta)
 	end
 
@@ -1422,7 +1687,16 @@ local function inspectBuyEntry(item: ItemPayload)
 		end
 		setStatBar(1, true, "VIDA EXTRA", math.max(0.08, effA.MaxHPBonus / 340), "+" .. tostring(effA.MaxHPBonus) .. " HP", Color3.fromRGB(239, 68, 68), Color3.fromRGB(165, 28, 28))
 		setStatBar(2, true, "DEFENSA", math.max(0.08, (effA.DefenseBonus * 100) / 36), string.format("+%.1f%%", effA.DefenseBonus * 100), Color3.fromRGB(59, 130, 246), Color3.fromRGB(30, 64, 175))
-		setStatBar(3, false, "", 0, "", Color3.new(), Color3.new())
+		local stam = aMeta.BonusStamina or 0
+		if stam > 0 then
+			setStatBar(3, true, "ESTAMINA", math.clamp(stam / 45, 0.15, 1), "+" .. tostring(stam), Color3.fromRGB(34, 197, 94), Color3.fromRGB(21, 128, 61))
+		else
+			setStatBar(3, false, "", 0, "", Color3.new(), Color3.new())
+		end
+		if aMeta.PassivesText then
+			descLbl.Text = aMeta.Description .. "  •  " .. aMeta.PassivesText
+		end
+		configureSellButton(true, itemId, "Armor", aMeta.Name, CLIENT_ARMOR_PRICES[itemId] or 0, al.Tier, al.Sub, aMeta.Rarity, shopState.EquippedArmor == itemId)
 		previewModel = buildArmor3D(aMeta)
 	elseif item.Id == "minor_heal" or item.Id == "andean_fury" then
 		local col = if item.Id == "minor_heal" then Color3.fromRGB(235, 42, 56) else Color3.fromRGB(245, 142, 24)
@@ -1476,6 +1750,19 @@ local function inspectBuyEntry(item: ItemPayload)
 			vendorPurchaseRemote:FireServer(item.Id)
 		end
 		primaryBtn.SetTheme(Color3.fromRGB(246, 184, 48), Color3.fromRGB(184, 118, 18), Color3.fromRGB(98, 56, 10), "COMPRAR — " .. formatNumber(item.Price) .. " M", true)
+	end
+
+	-- Mostrar botón VENDER si el jugador ya posee esta arma o armadura en la pestaña COMPRAR
+	if item.Owned and item.WeaponId then
+		local wDef = WeaponConfig.Get(item.WeaponId)
+		local wl = CombatBalanceConfig.NormalizeWeaponLevel(shopState.WeaponLevels[item.WeaponId])
+		configureSellButton(true, item.WeaponId, "Weapon", wDef.DisplayName, wDef.Price, wl.Tier, wl.Sub, wDef.Rarity, item.Equipped == true)
+	elseif item.Owned and item.ArmorId then
+		local aMeta = ARMOR_META[item.ArmorId] or ARMOR_META.PeregrinoParamo
+		local al = CombatBalanceConfig.NormalizeEquipmentLevel(shopState.ArmorLevels[item.ArmorId])
+		configureSellButton(true, item.ArmorId, "Armor", aMeta.Name, item.Price, al.Tier, al.Sub, aMeta.Rarity, item.Equipped == true)
+	else
+		configureSellButton(false)
 	end
 
 	rarityBadge.BackgroundColor3 = theme.Top
@@ -1744,6 +2031,8 @@ end
 -- ============================================================================
 closeShop = function()
 	if not modal.Visible then return end
+	confirmGui.Enabled = false
+	pendingSellPayload = nil
 	modal.Visible = false
 	forgeInFlight = false
 	inspectorModel = nil
