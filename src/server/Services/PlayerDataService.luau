@@ -8,9 +8,11 @@ local ServerStorage = game:GetService("ServerStorage")
 
 local WeaponConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponConfig"))
 local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
+local ArmorCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ArmorCatalog"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 local ProgressionService = require(script.Parent:WaitForChild("ProgressionService"))
 local QuestService = require(script.Parent:WaitForChild("QuestService"))
+local ArmorService = require(script.Parent:WaitForChild("ArmorService"))
 
 local PlayerDataService = {}
 
@@ -71,6 +73,16 @@ PlayerDataService.ARMORS = {
 		AccentColor = Color3.fromRGB(240, 185, 58),
 	},
 } :: { [string]: EquipmentDef }
+
+for _, aDef in ipairs(ArmorCatalog.List) do
+	PlayerDataService.ARMORS[aDef.Id] = {
+		Id = aDef.Id,
+		DisplayName = aDef.Name,
+		MaxHPBonus = aDef.Stats.BonusHP,
+		DefenseBonus = aDef.Stats.BonusDefense,
+		AccentColor = Color3.fromRGB(aDef.AccentColor[1], aDef.AccentColor[2], aDef.AccentColor[3]),
+	}
+end
 
 local function getApiFolder(): Folder
 	return ServerStorage:WaitForChild("PlayerDataAPI", 10) :: Folder
@@ -244,6 +256,14 @@ function PlayerDataService.LoadPlayer(player: Player)
 		if type(data.QuestProgress) == "table" then data.QuestProgress else nil,
 		if type(data.ActiveContract) == "table" then data.ActiveContract else nil
 	)
+
+	local ownedArmorsList: { string }? = if type(data.OwnedArmors) == "table" then data.OwnedArmors else nil
+	local eqArmorStr = tostring(data.EquippedArmor or "")
+	if string.sub(eqArmorStr, 1, 6) == "Armor_" then
+		ArmorService.ApplySavedData(player, ownedArmorsList, eqArmorStr)
+	else
+		ArmorService.ApplySavedData(player, ownedArmorsList, "")
+	end
 
 	PlayerDataService.SyncUI(player)
 end

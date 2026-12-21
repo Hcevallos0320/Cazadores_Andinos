@@ -1,12 +1,12 @@
 --!strict
 -- IncaGuardianService.luau — "Supay Chamán — Guardián de la Llave" (Piso 2 de la Basílica)
--- Demonio con cráneo astado, tatuajes incas emisivos, vestimenta roja andina y espada colonial española (s. XVIII-XIX).
--- Movimientos y combate inspirados en Odolwa (Majora's Mask) / chamán inca:
---   - Danza chamánica rítmica (rebotes en cuclillas, balanceo ritual, saltos laterales)
---   - Ataque 1: Danza de Estocada Colonial (finta lateral + estocada + tajo amplio parryable)
---   - Ataque 2: Salto del Chamán (salto aéreo sobre el jugador + onda sísmica rojo-dorada)
---   - Ataque 3: Giro Ritual del Sol (canto chamánico + torbellino giratorio 360° con espada)
--- Recompensa: Llave de la Linterna (HasLanternKey = true) + 260 XP + 240 monedas.
+-- Combate de Jefe Difícil de 2 Fases (estilo Odolwa de Majora's Mask + Souls-like):
+--   - FASE 1 (950 HP): Danza chamánica, ataques parryables/bloqueables, e INVOCACIÓN DE 2 ESQUELETOS RITUALES al 50% HP.
+--   - TRANSICIÓN FASE 2 (Segunda barra completa de 1,150 HP): Al agotar la barra 1, Supay despierta el poder del
+--     Uku Pacha (invulnerable 2.4 s + onda expansiva + tatuajes/ojos incandescentes + WalkSpeed 22 + -30% cooldowns).
+--   - FASE 2 ("DESPERTAR DEL UKU PACHA"): Todos sus ataques evolucionan con extras brutales y son IMBLOQUEABLES / SIN PARRY
+--     (rompen guardia si intentas bloquear o spamear parry; solo el esquive con i-frames y el posicionamiento te salvan).
+-- Recompensa: Llave de la Linterna (HasLanternKey = true) + 450 XP + 400 monedas.
 
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
@@ -20,25 +20,30 @@ local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("R
 local CombatService = require(script.Parent.Parent:WaitForChild("CombatService"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 local ProgressionService = require(script.Parent:WaitForChild("ProgressionService"))
+local ArmorService = require(script.Parent:WaitForChild("ArmorService"))
 local PlayerDataService = require(script.Parent:WaitForChild("PlayerDataService"))
 
 local IncaGuardianService = {}
 
-local MAX_HP = 780
-local WALK_SPEED = 18
-local XP_REWARD = 260
-local COIN_REWARD = 240
-local TARGET_HEIGHT_STUDS = 11.2 -- ~3.15 m
-local AGGRO_RANGE = 56
-local LEASH_RANGE = 75
-local RESPAWN_SECONDS = 75
+local PHASE1_HP = 950
+local PHASE2_HP = 1150
+local TOTAL_POOL_HP = PHASE1_HP + PHASE2_HP -- Permite 2 barras reales sin que un golpe crítico mate antes de Fase 2
+local PHASE1_WALK_SPEED = 18
+local PHASE2_WALK_SPEED = 22
+local XP_REWARD = 450
+local COIN_REWARD = 400
+local TARGET_HEIGHT_STUDS = 11.2
+local AGGRO_RANGE = 58
+local LEASH_RANGE = 78
+local RESPAWN_SECONDS = 85
+local MAX_MINIONS = 2
 
 type JointRef = {
 	Motor: Motor6D,
 	BaseC0: CFrame,
 }
 
-type ShamanState = "Dance" | "Thrust" | "Sweep" | "LeapCharge" | "LeapAir" | "Chant" | "Spin" | "Stun" | "Dead"
+type ShamanState = "Dance" | "Thrust" | "Sweep" | "CrossSlash" | "LeapCharge" | "LeapAir" | "Chant" | "Spin" | "PhaseTransition" | "Dead"
 
 type GuardianRig = {
 	Model: Model,
@@ -46,11 +51,19 @@ type GuardianRig = {
 	Humanoid: Humanoid,
 	HomePos: Vector3,
 	SwordPart: BasePart?,
+	EyesPart: BasePart?,
+	TattoosPart: BasePart?,
 	Joints: { [string]: JointRef },
 	State: ShamanState,
 	StateStart: number,
+	Phase: number,
+	Phase1Summoned: boolean,
+	Transitioning: boolean,
 	Alive: boolean,
 	SpinYaw: number,
+	Minions: { Model },
+	TitleLabel: TextLabel?,
+	FillBar: Frame?,
 }
 
 local activeGuardian: GuardianRig? = nil
@@ -75,13 +88,43 @@ local function findNearestPlayer(origin: Vector3, maxRange: number): (Player?, B
 	return bestP, bestR, bestD
 end
 
-local function createOverheadBar(adornee: BasePart, humanoid: Humanoid)
+local function broadcastBossHUD(rig: GuardianRig, visible: boolean)
+	local ev = Remotes.Get("BossHUDUpdate")
+	local hp: number
+	local maxHp: number
+	local nameStr: string
+	if rig.Phase == 1 then
+		hp = math.max(0, rig.Humanoid.Health - PHASE2_HP)
+		maxHp = PHASE1_HP
+		nameStr = "SUPAY CHAMÁN — GUARDIÁN DE LA LLAVE"
+	else
+		hp = math.max(0, math.min(PHASE2_HP, rig.Humanoid.Health))
+		maxHp = PHASE2_HP
+		nameStr = "SUPAY CHAMÁN — DESPERTAR DEL UKU PACHA [FASE II]"
+	end
+
+	local payload = {
+		Visible = visible,
+		BossName = nameStr,
+		HP = math.floor(hp),
+		MaxHP = maxHp,
+		Phase = rig.Phase,
+	}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not visible or (r and (r.Position - rig.HomePos).Magnitude <= LEASH_RANGE + 18) then
+			ev:FireClient(plr, payload)
+		end
+	end
+end
+
+local function createOverheadBar(adornee: BasePart): (TextLabel, Frame)
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "GuardianHealthBar"
-	bb.Size = UDim2.new(0, 240, 0, 50)
-	bb.StudsOffset = Vector3.new(0, 7.2, 0)
+	bb.Size = UDim2.new(0, 270, 0, 52)
+	bb.StudsOffset = Vector3.new(0, 7.4, 0)
 	bb.AlwaysOnTop = true
-	bb.MaxDistance = 120
+	bb.MaxDistance = 125
 	bb.Parent = adornee
 
 	local title = Instance.new("TextLabel")
@@ -109,12 +152,9 @@ local function createOverheadBar(adornee: BasePart, humanoid: Humanoid)
 	fill.Parent = bg
 	Instance.new("UICorner", fill).CornerRadius = UDim.new(0, 4)
 
-	humanoid.HealthChanged:Connect(function(hp)
-		fill.Size = UDim2.new(math.clamp(hp / math.max(1, humanoid.MaxHealth), 0, 1), 0, 1, 0)
-	end)
+	return title, fill
 end
 
--- Regla 8: Pintado directo por MeshPart y emisivos separados si el modelo llega gris/sin textura
 local function styleSupayMeshes(visual: Instance)
 	for _, d in ipairs(visual:GetDescendants()) do
 		if not d:IsA("BasePart") then
@@ -164,7 +204,7 @@ local function spawnGroundRing(pos: Vector3, startR: number, endR: number, col: 
 	ring.CFrame = CFrame.new(pos) * CFrame.Angles(0, 0, math.rad(90))
 	ring.Color = col
 	ring.Material = Enum.Material.Neon
-	ring.Transparency = 0.25
+	ring.Transparency = 0.22
 	ring.Anchored = true
 	ring.CanCollide = false
 	ring.CanQuery = false
@@ -181,10 +221,176 @@ local function playShamanChantSound(root: BasePart, pitch: number, volume: numbe
 	s.SoundId = "rbxassetid://9114221580"
 	s.PlaybackSpeed = pitch
 	s.Volume = volume
-	s.RollOffMaxDistance = 85
+	s.RollOffMaxDistance = 95
 	s.Parent = root
 	s:Play()
-	Debris:AddItem(s, 3.0)
+	Debris:AddItem(s, 3.2)
+end
+
+-- Proyectil de llama ritual (usado en los extras de Fase 2)
+local function fireRitualFlame(origin: Vector3, dir: Vector3, bossModel: Model, dmg: number, unblockable: boolean)
+	local orb = Instance.new("Part")
+	orb.Name = "SupayRitualFlame"
+	orb.Shape = Enum.PartType.Ball
+	orb.Size = Vector3.new(2.1, 2.1, 2.1)
+	orb.CFrame = CFrame.new(origin)
+	orb.Color = Color3.fromRGB(255, 55, 18)
+	orb.Material = Enum.Material.Neon
+	orb.Anchored = true
+	orb.CanCollide = false
+	orb.CanQuery = false
+	orb.Parent = Workspace
+
+	local pl = Instance.new("PointLight")
+	pl.Color = Color3.fromRGB(255, 95, 25)
+	pl.Brightness = 3
+	pl.Range = 12
+	pl.Parent = orb
+
+	task.spawn(function()
+		local speed = 44
+		local traveled = 0
+		local hitPlayers: { [Player]: boolean } = {}
+		while orb.Parent and traveled < 48 do
+			local dt = task.wait(0.03)
+			local step = dir * (speed * dt)
+			orb.Position += step
+			traveled += step.Magnitude
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if not hitPlayers[plr] then
+					local pr = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+					if pr and (pr.Position - orb.Position).Magnitude <= 3.6 then
+						hitPlayers[plr] = true
+						CombatService.ResolveIncomingEnemyHit(plr, bossModel, dmg, unblockable)
+						orb:Destroy()
+						return
+					end
+				end
+			end
+		end
+		if orb.Parent then
+			orb:Destroy()
+		end
+	end)
+end
+
+-- Invocación de Acólitos / Esqueletos Rituales del Chamán (máximo 2 activos, colapsan al morir Supay)
+local function cleanupMinions(rig: GuardianRig)
+	for _, m in ipairs(rig.Minions) do
+		if m and m.Parent then
+			local r = m:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if r then
+				spawnGroundRing(r.Position - Vector3.new(0, 2, 0), 1, 6, Color3.fromRGB(255, 80, 30), 0.45)
+			end
+			m:Destroy()
+		end
+	end
+	table.clear(rig.Minions)
+end
+
+local function countAliveMinions(rig: GuardianRig): number
+	local alive = 0
+	for i = #rig.Minions, 1, -1 do
+		local m = rig.Minions[i]
+		local h = m and m.Parent and m:FindFirstChildOfClass("Humanoid")
+		if h and h.Health > 0 then
+			alive += 1
+		else
+			table.remove(rig.Minions, i)
+		end
+	end
+	return alive
+end
+
+local function summonRitualSkeletons(rig: GuardianRig, container: Folder)
+	local needed = MAX_MINIONS - countAliveMinions(rig)
+	if needed <= 0 then
+		return
+	end
+
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local enemies = assets and assets:FindFirstChild("Enemies")
+	local skelTpl = enemies and enemies:FindFirstChild("SummonedSkeleton")
+
+	playShamanChantSound(rig.Root, 0.88, 0.95)
+	spawnGroundRing(rig.Root.Position - Vector3.new(0, 2.5, 0), 2, 16, Color3.fromRGB(255, 65, 25), 0.7)
+
+	for i = 1, needed do
+		local sideOff = Vector3.new(if i == 1 then -9 else 9, 0, 5)
+		local sPos = rig.Root.Position + sideOff
+		spawnGroundRing(sPos - Vector3.new(0, 2.4, 0), 1, 6, Color3.fromRGB(255, 110, 35), 0.6)
+
+		local skel = Instance.new("Model")
+		skel.Name = "AcolitoDelChaman"
+		skel:SetAttribute("IsEnemy", true)
+		skel:SetAttribute("CoinReward", 20)
+
+		local sRoot = Instance.new("Part")
+		sRoot.Name = "HumanoidRootPart"
+		sRoot.Size = Vector3.new(2, 4.8, 2)
+		sRoot.Transparency = 1
+		sRoot.CanCollide = true
+		sRoot.Anchored = false
+		sRoot.CFrame = CFrame.new(sPos)
+		sRoot.Parent = skel
+		skel.PrimaryPart = sRoot
+
+		local sHum = Instance.new("Humanoid")
+		sHum.MaxHealth = 85
+		sHum.Health = 85
+		sHum.WalkSpeed = 16.5
+		sHum.Parent = skel
+
+		if skelTpl and skelTpl:IsA("Model") then
+			local vis = skelTpl:Clone()
+			vis.Name = "Visual"
+			vis.Parent = skel
+			local _, sz = vis:GetBoundingBox()
+			if sz.Y > 0.2 then
+				vis:ScaleTo(5.8 / sz.Y)
+			end
+			vis:PivotTo(sRoot.CFrame)
+			for _, d in ipairs(vis:GetDescendants()) do
+				if d:IsA("BasePart") then
+					d.Anchored = false
+					d.CanCollide = false
+					d.Massless = true
+					local w = Instance.new("WeldConstraint")
+					w.Part0 = sRoot
+					w.Part1 = d
+					w.Parent = sRoot
+				end
+			end
+		end
+
+		skel.Parent = container
+		table.insert(rig.Minions, skel)
+
+		sHum.Died:Connect(function()
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local pr = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if pr and (pr.Position - sRoot.Position).Magnitude <= 45 then
+					ProgressionService.AddXP(plr, 20)
+				end
+			end
+			Debris:AddItem(skel, 1.0)
+		end)
+
+		task.spawn(function()
+			local nextHit = os.clock() + 1.0
+			while skel.Parent and sHum.Health > 0 and rig.Alive do
+				local plr, pr, dist = findNearestPlayer(sRoot.Position, 55)
+				if plr and pr then
+					sHum:MoveTo(pr.Position)
+					if dist <= 6.2 and os.clock() >= nextHit then
+						nextHit = os.clock() + 1.35
+						CombatService.ResolveIncomingEnemyHit(plr, skel, 16, false)
+					end
+				end
+				task.wait(0.25)
+			end
+		end)
+	end
 end
 
 local function resolveFloor2SpawnPos(): Vector3?
@@ -197,13 +403,8 @@ local function resolveFloor2SpawnPos(): Vector3?
 		local topY = choir.Position.Y + choir.Size.Y * 0.5
 		return Vector3.new(choir.Position.X, topY, choir.Position.Z)
 	end
-	-- Fallback sobre Piso 2 si el nombre varía
-	local rayOrigin = Vector3.new(3000, 165, -134.8)
-	local hit = Workspace:Raycast(rayOrigin, Vector3.new(0, -25, 0))
-	if hit then
-		return hit.Position
-	end
-	return Vector3.new(3000, 154, -134.8)
+	local hit = Workspace:Raycast(Vector3.new(3000, 165, -134.8), Vector3.new(0, -25, 0))
+	return if hit then hit.Position else Vector3.new(3000, 154, -134.8)
 end
 
 local function attachMotor(parentPart: BasePart, childPart: BasePart, jointName: string): JointRef
@@ -229,14 +430,14 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 	local enemies = assets and assets:FindFirstChild("Enemies")
 	local tpl = enemies and (enemies:FindFirstChild("SupayChaman") or enemies:FindFirstChild("SupayChaman_Guardian"))
 	if not tpl or not tpl:IsA("Model") then
-		warn("[IncaGuardianService] Prefab ReplicatedStorage.Assets.Enemies.SupayChaman aún no importado. Importa assets/exports/SupayChaman.fbx en Studio para activar al Guardián.")
+		warn("[IncaGuardianService] Prefab ReplicatedStorage.Assets.Enemies.SupayChaman aún no importado.")
 		return nil
 	end
 
 	local model = Instance.new("Model")
 	model.Name = "SupayChaman_Guardian"
 	model:SetAttribute("IsEnemy", true)
-	model:SetAttribute("IsMiniBoss", true)
+	model:SetAttribute("IsBoss", true)
 	model:SetAttribute("CoinReward", COIN_REWARD)
 	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 
@@ -251,9 +452,9 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 	model.PrimaryPart = root
 
 	local hum = Instance.new("Humanoid")
-	hum.MaxHealth = MAX_HP
-	hum.Health = MAX_HP
-	hum.WalkSpeed = WALK_SPEED
+	hum.MaxHealth = TOTAL_POOL_HP
+	hum.Health = TOTAL_POOL_HP
+	hum.WalkSpeed = PHASE1_WALK_SPEED
 	hum.HipHeight = 0
 	hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 	hum.Parent = model
@@ -267,7 +468,6 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 		visual:ScaleTo(TARGET_HEIGHT_STUDS / rawSize.Y)
 	end
 
-	-- Alinear pies exactamente al suelo y mirar hacia +Z (hacia la entrada de la galería)
 	visual:PivotTo(CFrame.new(spawnPos))
 	local vCF, vSize = visual:GetBoundingBox()
 	local footOffset = spawnPos.Y - (vCF.Position.Y - vSize.Y * 0.5)
@@ -335,25 +535,11 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 	rig(tail1 or lowerTorso or root, tail2, "Tail_2")
 	rig(tail2 or tail1 or root, tail3, "Tail_3")
 
-	-- Emisivos y espada soldados a sus partes padre para que sigan el Motor6D exacto
-	if eyes and head then
-		weldPart(head, eyes)
-		bound[eyes] = true
-	end
-	if tattoos and upperTorso then
-		weldPart(upperTorso, tattoos)
-		bound[tattoos] = true
-	end
-	if swordGuard and rLowerArm then
-		weldPart(rLowerArm, swordGuard)
-		bound[swordGuard] = true
-	end
-	if swordBlade and (swordGuard or rLowerArm) then
-		weldPart((swordGuard or rLowerArm) :: BasePart, swordBlade)
-		bound[swordBlade] = true
-	end
+	if eyes and head then weldPart(head, eyes); bound[eyes] = true end
+	if tattoos and upperTorso then weldPart(upperTorso, tattoos); bound[tattoos] = true end
+	if swordGuard and rLowerArm then weldPart(rLowerArm, swordGuard); bound[swordGuard] = true end
+	if swordBlade and (swordGuard or rLowerArm) then weldPart((swordGuard or rLowerArm) :: BasePart, swordBlade); bound[swordBlade] = true end
 
-	-- Cualquier pieza extra se suelda al root para que nada se caiga
 	for _, d in ipairs(visual:GetDescendants()) do
 		if d:IsA("BasePart") and not bound[d] then
 			weldPart(root, d)
@@ -361,7 +547,7 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 		end
 	end
 
-	createOverheadBar(root, hum)
+	local titleLbl, fillBar = createOverheadBar(root)
 	model.Parent = container
 
 	local rigObj: GuardianRig = {
@@ -370,15 +556,133 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 		Humanoid = hum,
 		HomePos = spawnPos,
 		SwordPart = swordBlade or swordGuard or rLowerArm,
+		EyesPart = eyes,
+		TattoosPart = tattoos,
 		Joints = joints,
 		State = "Dance",
 		StateStart = os.clock(),
+		Phase = 1,
+		Phase1Summoned = false,
+		Transitioning = false,
 		Alive = true,
 		SpinYaw = 0,
+		Minions = {},
+		TitleLabel = titleLbl,
+		FillBar = fillBar,
 	}
 
 	-- ========================================================================
-	-- ANIMACIÓN PROCEDURAL 60 FPS — DANZA CHAMÁNICA INCA / ODOLWA (MAJORA'S MASK)
+	-- CONTROL DE 2 BARRAS DE VIDA + INVOCACIÓN AL 50% + DESPERTAR DE FASE 2
+	-- ========================================================================
+	local function triggerPhase2Awakening()
+		if rigObj.Phase ~= 1 or rigObj.Transitioning then
+			return
+		end
+		rigObj.Transitioning = true
+		rigObj.Phase = 2
+		rigObj.State = "PhaseTransition"
+		rigObj.StateStart = os.clock()
+		model:SetAttribute("Invulnerable", true)
+		hum.Health = PHASE2_HP
+		hum.WalkSpeed = 0
+
+		if rigObj.TitleLabel then
+			rigObj.TitleLabel.Text = "SUPAY CHAMÁN — DESPERTAR DEL UKU PACHA (FASE II)"
+			rigObj.TitleLabel.TextColor3 = Color3.fromRGB(255, 85, 55)
+		end
+		if rigObj.FillBar then
+			rigObj.FillBar.BackgroundColor3 = Color3.fromRGB(255, 78, 22)
+			rigObj.FillBar.Size = UDim2.new(1, 0, 1, 0)
+		end
+
+		-- Ojos, tatuajes y aura ardiente de Fase 2
+		if rigObj.EyesPart then
+			rigObj.EyesPart.Color = Color3.fromRGB(255, 220, 120)
+		end
+		if rigObj.TattoosPart then
+			rigObj.TattoosPart.Color = Color3.fromRGB(255, 35, 18)
+		end
+		local p2Light = Instance.new("PointLight")
+		p2Light.Color = Color3.fromRGB(255, 55, 20)
+		p2Light.Brightness = 4.5
+		p2Light.Range = 26
+		p2Light.Parent = root
+
+		playShamanChantSound(root, 0.62, 1.2)
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local pr = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if pr and (pr.Position - root.Position).Magnitude <= LEASH_RANGE then
+				Remotes.Get("VendorNotify"):FireClient(plr, {
+					Text = "¡FASE II — DESPERTAR DEL UKU PACHA! Sus ataques ahora son IMBLOQUEABLES (¡esquiva!)",
+					Success = false,
+				})
+			end
+		end
+
+		broadcastBossHUD(rigObj, true)
+
+		task.spawn(function()
+			spawnGroundRing(root.Position - Vector3.new(0, 2.5, 0), 2, 24, Color3.fromRGB(255, 45, 20), 1.1)
+			task.wait(1.15)
+			if not rigObj.Alive then return end
+
+			-- Onda expansiva de transformación que empuja a todos los jugadores cercanos
+			spawnGroundRing(root.Position - Vector3.new(0, 2.5, 0), 3, 28, Color3.fromRGB(255, 165, 35), 0.75)
+			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "GroundWave", Position = root.Position - Vector3.new(0, 2.5, 0), Radius = 24, Theme = "MiniBoss" })
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local pr = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if pr and (pr.Position - root.Position).Magnitude <= 22 then
+					local push = (pr.Position - root.Position) * Vector3.new(1, 0, 1)
+					local dir = if push.Magnitude > 0.1 then push.Unit else root.CFrame.LookVector
+					pr.AssemblyLinearVelocity = dir * 48 + Vector3.new(0, 18, 0)
+				end
+			end
+
+			-- Invocar refuerzos rituales al despertar Fase 2
+			summonRitualSkeletons(rigObj, container)
+			task.wait(1.15)
+			if not rigObj.Alive then return end
+
+			hum.WalkSpeed = PHASE2_WALK_SPEED
+			model:SetAttribute("Invulnerable", false)
+			rigObj.Transitioning = false
+			rigObj.State = "Dance"
+			rigObj.StateStart = os.clock()
+			broadcastBossHUD(rigObj, true)
+		end)
+	end
+
+	hum.HealthChanged:Connect(function(hp: number)
+		if not rigObj.Alive then
+			return
+		end
+		if rigObj.Phase == 1 then
+			local p1Hp = math.max(0, hp - PHASE2_HP)
+			if rigObj.FillBar then
+				rigObj.FillBar.Size = UDim2.new(math.clamp(p1Hp / PHASE1_HP, 0, 1), 0, 1, 0)
+			end
+			-- Al 50% de Fase 1 -> Invoca 2 Esqueletos Rituales del Chamán
+			if not rigObj.Phase1Summoned and p1Hp <= PHASE1_HP * 0.50 and p1Hp > 0 then
+				rigObj.Phase1Summoned = true
+				task.spawn(summonRitualSkeletons, rigObj, container)
+			end
+			-- Al vaciar la Barra 1 -> Despierta Fase 2 con segunda barra completa
+			if hp <= PHASE2_HP then
+				triggerPhase2Awakening()
+			else
+				broadcastBossHUD(rigObj, true)
+			end
+		else
+			local p2Hp = math.clamp(hp, 0, PHASE2_HP)
+			if rigObj.FillBar then
+				rigObj.FillBar.Size = UDim2.new(p2Hp / PHASE2_HP, 0, 1, 0)
+			end
+			broadcastBossHUD(rigObj, true)
+		end
+	end)
+
+	-- ========================================================================
+	-- ANIMACIÓN PROCEDURAL 60 FPS — DANZA CHAMÁNICA INCA / ODOLWA
 	-- ========================================================================
 	local animConn: RBXScriptConnection? = nil
 	animConn = RunService.Heartbeat:Connect(function(dt: number)
@@ -393,7 +697,8 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 		local now = os.clock()
 		local elapsed = now - rigObj.StateStart
 		local stunUntil = model:GetAttribute("StunUntil")
-		local isStunned = type(stunUntil) == "number" and now < stunUntil
+		-- En Fase 2 es inmune al stun de parry (sus ataques son imbloqueables)
+		local isStunned = rigObj.Phase == 1 and type(stunUntil) == "number" and now < stunUntil
 
 		local function setJ(key: string, offset: CFrame, alpha: number)
 			local j = rigObj.Joints[key]
@@ -412,9 +717,17 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 		end
 
 		local st = rigObj.State
-		if st == "Dance" then
-			-- Cadencia tribal tipo Odolwa: rebotes en cuclillas rítmicos + balanceo de chamán
-			local beat = now * 7.2
+		local speedMult = if rigObj.Phase == 2 then 1.32 else 1.0
+
+		if st == "PhaseTransition" then
+			local vib = math.sin(now * 34)
+			setJ("LowerTorso", CFrame.new(0, -0.55, 0) * CFrame.Angles(math.rad(-14), 0, 0), 0.22)
+			setJ("UpperTorso", CFrame.Angles(math.rad(-26), 0, math.rad(vib * 8)), 0.25)
+			setJ("Head", CFrame.Angles(math.rad(-38), math.rad(vib * 14), 0), 0.28)
+			setJ("RightUpperArm", CFrame.Angles(math.rad(-165), 0, math.rad(42 + vib * 10)), 0.25)
+			setJ("LeftUpperArm", CFrame.Angles(math.rad(-165), 0, math.rad(-42 - vib * 10)), 0.25)
+		elseif st == "Dance" then
+			local beat = now * 7.2 * speedMult
 			local stomp = math.abs(math.sin(beat))
 			local sway = math.sin(beat * 0.5)
 			local crouchY = -0.55 + stomp * 0.65
@@ -422,16 +735,11 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 			setJ("LowerTorso", CFrame.new(sway * 0.35, crouchY, 0) * CFrame.Angles(math.rad(10), math.rad(sway * 18), math.rad(sway * 6)), 0.24)
 			setJ("UpperTorso", CFrame.Angles(math.rad(12 + stomp * 6), math.rad(-sway * 22), math.rad(-sway * 8)), 0.24)
 			setJ("Head", CFrame.Angles(math.rad(-14 + math.sin(beat) * 10), math.rad(sway * 26), math.rad(math.sin(beat * 0.5) * 12)), 0.26)
-
-			-- Brazo izquierdo: gesto chamánico rítmico hacia arriba/abajo
 			setJ("LeftUpperArm", CFrame.Angles(math.rad(-55 - stomp * 35), math.rad(20), math.rad(-28 - sway * 16)), 0.24)
 			setJ("LeftLowerArm", CFrame.Angles(math.rad(-48 - math.sin(beat) * 20), 0, 0), 0.24)
-
-			-- Brazo derecho: espada colonial española en guardia alta lista para estocada/danza
 			setJ("RightUpperArm", CFrame.Angles(math.rad(-68 - stomp * 22), math.rad(-18), math.rad(32 + sway * 14)), 0.24)
 			setJ("RightLowerArm", CFrame.Angles(math.rad(-32 + math.sin(beat) * 14), 0, 0), 0.24)
 
-			-- Piernas pisoteando al ritmo chamánico
 			local lLift = math.max(0, math.sin(beat))
 			local rLift = math.max(0, -math.sin(beat))
 			setJ("LeftUpperLeg", CFrame.Angles(math.rad(-22 - lLift * 36), 0, math.rad(-8)), 0.26)
@@ -439,40 +747,34 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 			setJ("RightUpperLeg", CFrame.Angles(math.rad(-22 - rLift * 36), 0, math.rad(8)), 0.26)
 			setJ("RightLowerLeg", CFrame.Angles(math.rad(28 + rLift * 42), 0, 0), 0.26)
 		elseif st == "Thrust" then
-			-- Estocada colonial española rápida hacia adelante
-			local p = math.clamp(elapsed / 0.38, 0, 1)
+			local p = math.clamp(elapsed / 0.34, 0, 1)
 			local thrust = if p < 0.4 then (p / 0.4) else (1 - (p - 0.4) / 0.6)
-			setJ("LowerTorso", CFrame.new(0, -0.35, -thrust * 0.8) * CFrame.Angles(math.rad(18), math.rad(-28 * thrust), 0), 0.35)
-			setJ("UpperTorso", CFrame.Angles(math.rad(22 * thrust), math.rad(42 * thrust), 0), 0.35)
-			setJ("RightUpperArm", CFrame.Angles(math.rad(-95 * thrust - 25), math.rad(-10), math.rad(12)), 0.4)
-			setJ("RightLowerArm", CFrame.Angles(math.rad(-8), 0, 0), 0.4)
-			setJ("LeftUpperArm", CFrame.Angles(math.rad(25), 0, math.rad(-42)), 0.3)
-		elseif st == "Sweep" then
-			-- Tajo amplio horizontal con espada española
-			local p = math.clamp(elapsed / 0.42, 0, 1)
-			local swing = -75 + p * 165
-			setJ("UpperTorso", CFrame.Angles(math.rad(16), math.rad(swing * 0.55), 0), 0.38)
-			setJ("RightUpperArm", CFrame.Angles(math.rad(-82), math.rad(swing * 0.7), math.rad(48)), 0.42)
-			setJ("RightLowerArm", CFrame.Angles(math.rad(-14), 0, 0), 0.42)
+			setJ("LowerTorso", CFrame.new(0, -0.35, -thrust * 0.85) * CFrame.Angles(math.rad(18), math.rad(-28 * thrust), 0), 0.38)
+			setJ("UpperTorso", CFrame.Angles(math.rad(22 * thrust), math.rad(42 * thrust), 0), 0.38)
+			setJ("RightUpperArm", CFrame.Angles(math.rad(-95 * thrust - 25), math.rad(-10), math.rad(12)), 0.44)
+			setJ("RightLowerArm", CFrame.Angles(math.rad(-8), 0, 0), 0.44)
+		elseif st == "Sweep" or st == "CrossSlash" then
+			local p = math.clamp(elapsed / 0.38, 0, 1)
+			local swing = if st == "Sweep" then (-75 + p * 165) else (85 - p * 175)
+			setJ("UpperTorso", CFrame.Angles(math.rad(18), math.rad(swing * 0.55), 0), 0.42)
+			setJ("RightUpperArm", CFrame.Angles(math.rad(-85), math.rad(swing * 0.72), math.rad(48)), 0.45)
+			setJ("RightLowerArm", CFrame.Angles(math.rad(-12), 0, 0), 0.45)
 		elseif st == "LeapCharge" then
-			-- Agachado profundo antes del Salto del Chamán (Odolwa)
-			setJ("LowerTorso", CFrame.new(0, -1.25, 0.25) * CFrame.Angles(math.rad(28), 0, 0), 0.28)
-			setJ("UpperTorso", CFrame.Angles(math.rad(32), 0, 0), 0.28)
-			setJ("RightUpperArm", CFrame.Angles(math.rad(-145), 0, math.rad(24)), 0.28)
-			setJ("LeftUpperArm", CFrame.Angles(math.rad(-135), 0, math.rad(-24)), 0.28)
-			setJ("LeftUpperLeg", CFrame.Angles(math.rad(-58), 0, 0), 0.28)
-			setJ("LeftLowerLeg", CFrame.Angles(math.rad(78), 0, 0), 0.28)
-			setJ("RightUpperLeg", CFrame.Angles(math.rad(-58), 0, 0), 0.28)
-			setJ("RightLowerLeg", CFrame.Angles(math.rad(78), 0, 0), 0.28)
+			setJ("LowerTorso", CFrame.new(0, -1.25, 0.25) * CFrame.Angles(math.rad(28), 0, 0), 0.3)
+			setJ("UpperTorso", CFrame.Angles(math.rad(32), 0, 0), 0.3)
+			setJ("RightUpperArm", CFrame.Angles(math.rad(-145), 0, math.rad(24)), 0.3)
+			setJ("LeftUpperArm", CFrame.Angles(math.rad(-135), 0, math.rad(-24)), 0.3)
+			setJ("LeftUpperLeg", CFrame.Angles(math.rad(-58), 0, 0), 0.3)
+			setJ("LeftLowerLeg", CFrame.Angles(math.rad(78), 0, 0), 0.3)
+			setJ("RightUpperLeg", CFrame.Angles(math.rad(-58), 0, 0), 0.3)
+			setJ("RightLowerLeg", CFrame.Angles(math.rad(78), 0, 0), 0.3)
 		elseif st == "LeapAir" then
-			-- En el aire bajando la espada con toda fuerza
-			local p = math.clamp(elapsed / 0.55, 0, 1)
-			setJ("LowerTorso", CFrame.new(0, 0.2, 0) * CFrame.Angles(math.rad(12 + p * 24), 0, 0), 0.3)
-			setJ("UpperTorso", CFrame.Angles(math.rad(-20 + p * 70), 0, 0), 0.32)
-			setJ("RightUpperArm", CFrame.Angles(math.rad(-160 + p * 140), 0, math.rad(15)), 0.35)
-			setJ("LeftUpperArm", CFrame.Angles(math.rad(-120 + p * 95), 0, math.rad(-28)), 0.32)
+			local p = math.clamp(elapsed / 0.52, 0, 1)
+			setJ("LowerTorso", CFrame.new(0, 0.2, 0) * CFrame.Angles(math.rad(12 + p * 24), 0, 0), 0.32)
+			setJ("UpperTorso", CFrame.Angles(math.rad(-20 + p * 70), 0, 0), 0.34)
+			setJ("RightUpperArm", CFrame.Angles(math.rad(-160 + p * 140), 0, math.rad(15)), 0.38)
+			setJ("LeftUpperArm", CFrame.Angles(math.rad(-120 + p * 95), 0, math.rad(-28)), 0.34)
 		elseif st == "Chant" then
-			-- Canto ritual chamánico con brazos alzados y cabeza vibrante
 			local vib = math.sin(now * 28)
 			setJ("LowerTorso", CFrame.new(0, -0.35, 0) * CFrame.Angles(math.rad(-8), 0, 0), 0.22)
 			setJ("UpperTorso", CFrame.Angles(math.rad(-18), 0, math.rad(vib * 6)), 0.24)
@@ -480,23 +782,21 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 			setJ("RightUpperArm", CFrame.Angles(math.rad(-155), 0, math.rad(35 + vib * 10)), 0.25)
 			setJ("LeftUpperArm", CFrame.Angles(math.rad(-155), 0, math.rad(-35 - vib * 10)), 0.25)
 		elseif st == "Spin" then
-			-- Giro Ritual del Sol (360° veloz estilo Odolwa con espada extendida)
-			rigObj.SpinYaw += dt * math.rad(780)
-			setJ("LowerTorso", CFrame.new(0, -0.25, 0) * CFrame.Angles(0, rigObj.SpinYaw, 0), 0.65)
+			rigObj.SpinYaw += dt * math.rad(if rigObj.Phase == 2 then 960 else 780)
+			setJ("LowerTorso", CFrame.new(0, -0.25, 0) * CFrame.Angles(0, rigObj.SpinYaw, 0), 0.7)
 			setJ("UpperTorso", CFrame.Angles(math.rad(14), 0, 0), 0.35)
-			setJ("RightUpperArm", CFrame.Angles(math.rad(-88), 0, math.rad(78)), 0.45)
-			setJ("RightLowerArm", CFrame.Angles(math.rad(-6), 0, 0), 0.45)
-			setJ("LeftUpperArm", CFrame.Angles(math.rad(-75), 0, math.rad(-72)), 0.45)
+			setJ("RightUpperArm", CFrame.Angles(math.rad(-88), 0, math.rad(78)), 0.48)
+			setJ("RightLowerArm", CFrame.Angles(math.rad(-6), 0, 0), 0.48)
+			setJ("LeftUpperArm", CFrame.Angles(math.rad(-75), 0, math.rad(-72)), 0.48)
 		end
 
-		-- Cola demoníaca articulada latiendo con el ritmo
-		local tw = math.sin(now * 6.5)
+		local tw = math.sin(now * 6.5 * speedMult)
 		setJ("Tail_1", CFrame.Angles(math.rad(8), math.rad(tw * 24), 0), 0.22)
-		setJ("Tail_2", CFrame.Angles(math.rad(10), math.rad(math.sin(now * 6.5 - 0.7) * 30), 0), 0.22)
-		setJ("Tail_3", CFrame.Angles(math.rad(12), math.rad(math.sin(now * 6.5 - 1.4) * 36), 0), 0.22)
+		setJ("Tail_2", CFrame.Angles(math.rad(10), math.rad(math.sin(now * 6.5 * speedMult - 0.7) * 30), 0), 0.22)
+		setJ("Tail_3", CFrame.Angles(math.rad(12), math.rad(math.sin(now * 6.5 * speedMult - 1.4) * 36), 0), 0.22)
 	end)
 
-	-- Muerte del Guardián -> Entrega HasLanternKey a todos los jugadores en la arena
+	-- Muerte definitiva (al vencer Fase 2) -> Colapsan acólitos + Entrega Llave de la Linterna
 	hum.Died:Connect(function()
 		if not rigObj.Alive then
 			return
@@ -507,16 +807,19 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 			animConn:Disconnect()
 			animConn = nil
 		end
+		cleanupMinions(rigObj)
+		broadcastBossHUD(rigObj, false)
 
-		spawnGroundRing(root.Position - Vector3.new(0, 2.6, 0), 2, 22, Color3.fromRGB(255, 195, 65), 0.9)
-		playShamanChantSound(root, 0.55, 0.9)
+		spawnGroundRing(root.Position - Vector3.new(0, 2.6, 0), 2, 26, Color3.fromRGB(255, 195, 65), 1.0)
+		playShamanChantSound(root, 0.5, 1.0)
 
 		for _, plr in ipairs(Players:GetPlayers()) do
-			local ch = plr.Character
-			local pr = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-			if pr and (pr.Position - root.Position).Magnitude <= LEASH_RANGE + 15 then
+			local pr = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if pr and (pr.Position - root.Position).Magnitude <= LEASH_RANGE + 18 then
 				local hadKey = plr:GetAttribute("HasLanternKey") == true
 				plr:SetAttribute("HasLanternKey", true)
+				plr:SetAttribute("DefeatedSupayChaman", true)
+				ArmorService.GrantUnlock(plr, "Armor_04_ChamanYachak")
 				ProgressionService.AddXP(plr, XP_REWARD)
 				GameLoop.AddKillReward(plr, COIN_REWARD)
 				task.spawn(PlayerDataService.SavePlayer, plr)
@@ -530,10 +833,9 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 			end
 		end
 
-		Debris:AddItem(model, 2.2)
+		Debris:AddItem(model, 2.4)
 		activeGuardian = nil
 
-		-- Respawn para futuras rondas / otros jugadores
 		task.delay(RESPAWN_SECONDS, function()
 			if container.Parent then
 				activeGuardian = spawnGuardian(spawnPos, container)
@@ -542,18 +844,27 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 	end)
 
 	-- ========================================================================
-	-- IA DE COMBATE TIPO ODOLWA / CHAMÁN INCA
+	-- IA DE COMBATE DIFÍCIL DE 2 FASES (ODOLWA + CASTIGO IMBLOQUEABLE EN FASE 2)
 	-- ========================================================================
 	task.spawn(function()
-		local nextAttackAt = os.clock() + 1.5
+		local nextAttackAt = os.clock() + 1.4
 		local attackIdx = 0
 		local strafeDir = 1
-		local nextHopAt = os.clock() + 1.2
+		local nextHopAt = os.clock() + 1.0
 
 		while rigObj.Alive and model.Parent and root.Parent do
+			if rigObj.Transitioning then
+				task.wait(0.15)
+				continue
+			end
+
 			local now = os.clock()
+			local isP2 = rigObj.Phase == 2
+			local cdScale = if isP2 then 0.70 else 1.0
+			local unblockable = isP2 -- Fase 2: sin parry ni bloqueo (solo esquive con i-frames)
+
 			local stunUntil = model:GetAttribute("StunUntil")
-			if type(stunUntil) == "number" and now < stunUntil then
+			if not isP2 and type(stunUntil) == "number" and now < stunUntil then
 				hum:MoveTo(root.Position)
 				task.wait(0.2)
 				continue
@@ -569,23 +880,25 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 				continue
 			end
 
-			-- Encarar suavemente al jugador durante la danza
 			local flatTarget = Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z)
 			if (flatTarget - root.Position).Magnitude > 0.5 then
-				root.CFrame = root.CFrame:Lerp(CFrame.lookAt(root.Position, flatTarget), 0.32)
+				root.CFrame = root.CFrame:Lerp(CFrame.lookAt(root.Position, flatTarget), 0.35)
 			end
 
-			if now >= nextAttackAt and dist <= 28 then
+			if now >= nextAttackAt and dist <= 32 then
 				attackIdx = (attackIdx % 3) + 1
 
-				if attackIdx == 1 and dist <= 17 then
-					-- ATAQUE 1: Danza de Estocada Colonial (finta lateral + estocada + tajo amplio)
+				if attackIdx == 1 and dist <= 19 then
+					-- ATAQUE 1: Danza de Estocada Colonial (Fase 2: 3 golpes IMBLOQUEABLES + onda cortante)
 					local rightVec = root.CFrame.RightVector * strafeDir
 					strafeDir = -strafeDir
-					root.AssemblyLinearVelocity = rightVec * 28 + Vector3.new(0, 14, 0)
-					playShamanChantSound(root, 1.25, 0.65)
-					task.wait(0.24)
-					if not rigObj.Alive then break end
+					root.AssemblyLinearVelocity = rightVec * (if isP2 then 34 else 28) + Vector3.new(0, 15, 0)
+					playShamanChantSound(root, if isP2 then 1.38 else 1.25, 0.75)
+					if isP2 then
+						spawnGroundRing(root.Position - Vector3.new(0, 2.5, 0), 1, 9, Color3.fromRGB(255, 25, 25), 0.35)
+					end
+					task.wait(if isP2 then 0.20 else 0.24)
+					if not rigObj.Alive or rigObj.Transitioning then continue end
 
 					-- Golpe 1: Estocada rápida
 					rigObj.State = "Thrust"
@@ -596,128 +909,158 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 					local lungeDir = (Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z) - root.Position)
 					if lungeDir.Magnitude > 0.2 then
 						root.CFrame = CFrame.lookAt(root.Position, root.Position + lungeDir.Unit)
-						root.AssemblyLinearVelocity = lungeDir.Unit * 32
+						root.AssemblyLinearVelocity = lungeDir.Unit * (if isP2 then 38 else 32)
 					end
-					task.wait(0.26)
-					if rigObj.Alive and targetRoot.Parent and not (type(model:GetAttribute("StunUntil")) == "number" and os.clock() < (model:GetAttribute("StunUntil") :: number)) then
-						if (targetRoot.Position - root.Position).Magnitude <= 13.5 then
-							CombatService.ResolveIncomingEnemyHit(targetPlr, model, 26)
+					task.wait(0.24)
+					if rigObj.Alive and not rigObj.Transitioning and targetRoot.Parent then
+						if (targetRoot.Position - root.Position).Magnitude <= 14.0 then
+							CombatService.ResolveIncomingEnemyHit(targetPlr, model, if isP2 then 34 else 26, unblockable)
 						end
 					end
 
-					-- Golpe 2: Tajo horizontal colonial
-					task.wait(0.18)
-					if not rigObj.Alive then break end
+					-- Golpe 2: Tajo horizontal
+					task.wait(0.16)
+					if not rigObj.Alive or rigObj.Transitioning then continue end
 					rigObj.State = "Sweep"
 					rigObj.StateStart = os.clock()
 					if rigObj.SwordPart then
-						Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SwingTrail", Part = rigObj.SwordPart, Theme = "MiniBoss", Duration = 0.45 })
+						Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SwingTrail", Part = rigObj.SwordPart, Theme = "MiniBoss", Duration = 0.42 })
 					end
-					task.wait(0.26)
-					if rigObj.Alive and targetRoot.Parent and not (type(model:GetAttribute("StunUntil")) == "number" and os.clock() < (model:GetAttribute("StunUntil") :: number)) then
-						if (targetRoot.Position - root.Position).Magnitude <= 14.5 then
-							CombatService.ResolveIncomingEnemyHit(targetPlr, model, 30)
+					task.wait(0.24)
+					if rigObj.Alive and not rigObj.Transitioning and targetRoot.Parent then
+						if (targetRoot.Position - root.Position).Magnitude <= 15.0 then
+							CombatService.ResolveIncomingEnemyHit(targetPlr, model, if isP2 then 38 else 30, unblockable)
+						end
+					end
+
+					-- EXTRA FASE 2: 3er Golpe Cruzado Imbloqueable + Onda de Fuego Ritual hacia el jugador
+					if isP2 and rigObj.Alive and not rigObj.Transitioning and targetRoot.Parent then
+						task.wait(0.16)
+						rigObj.State = "CrossSlash"
+						rigObj.StateStart = os.clock()
+						local aimDir = (Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z) - root.Position)
+						local fDir = if aimDir.Magnitude > 0.1 then aimDir.Unit else root.CFrame.LookVector
+						root.CFrame = CFrame.lookAt(root.Position, root.Position + fDir)
+						fireRitualFlame(root.Position + fDir * 3 + Vector3.new(0, 1.5, 0), fDir, model, 36, true)
+						task.wait(0.24)
+						if rigObj.Alive and targetRoot.Parent and (targetRoot.Position - root.Position).Magnitude <= 16.0 then
+							CombatService.ResolveIncomingEnemyHit(targetPlr, model, 42, true)
 						end
 					end
 
 					rigObj.State = "Dance"
 					rigObj.StateStart = os.clock()
-					nextAttackAt = os.clock() + 2.3
+					nextAttackAt = os.clock() + (2.2 * cdScale)
 				elseif attackIdx == 2 then
-					-- ATAQUE 2: Salto del Chamán (salto Odolwa aéreo + onda sísmica rojo-dorada)
-					rigObj.State = "LeapCharge"
-					rigObj.StateStart = os.clock()
-					hum:MoveTo(root.Position)
-					playShamanChantSound(root, 0.95, 0.8)
-					local landingSpot = targetRoot.Position
-					spawnGroundRing(landingSpot - Vector3.new(0, 2.5, 0), 2, 14, Color3.fromRGB(255, 65, 35), 0.55)
-					task.wait(0.45)
-					if not rigObj.Alive then break end
+					-- ATAQUE 2: Salto del Chamán (Fase 2: DOBLE SALTO encadenado IMBLOQUEABLE)
+					local leaps = if isP2 then 2 else 1
+					for leapNum = 1, leaps do
+						if not rigObj.Alive or rigObj.Transitioning or not targetRoot.Parent then break end
+						rigObj.State = "LeapCharge"
+						rigObj.StateStart = os.clock()
+						hum:MoveTo(root.Position)
+						playShamanChantSound(root, if leapNum == 2 then 1.15 else 0.92, 0.85)
+						local landingSpot = targetRoot.Position
+						local warnCol = if isP2 then Color3.fromRGB(255, 22, 22) else Color3.fromRGB(255, 65, 35)
+						spawnGroundRing(landingSpot - Vector3.new(0, 2.5, 0), 2, if isP2 then 17 else 14, warnCol, 0.45)
+						task.wait(if leapNum == 2 then 0.34 else 0.44)
+						if not rigObj.Alive or rigObj.Transitioning then break end
 
-					rigObj.State = "LeapAir"
-					rigObj.StateStart = os.clock()
-					local toLand = Vector3.new(landingSpot.X - root.Position.X, 0, landingSpot.Z - root.Position.Z)
-					local horizDist = math.min(toLand.Magnitude, 30)
-					local horizDir = if toLand.Magnitude > 0.2 then toLand.Unit else root.CFrame.LookVector
-					root.CFrame = CFrame.lookAt(root.Position, root.Position + horizDir)
-					root.AssemblyLinearVelocity = horizDir * (horizDist * 1.65) + Vector3.new(0, 48, 0)
+						rigObj.State = "LeapAir"
+						rigObj.StateStart = os.clock()
+						local toLand = Vector3.new(landingSpot.X - root.Position.X, 0, landingSpot.Z - root.Position.Z)
+						local horizDist = math.min(toLand.Magnitude, 34)
+						local horizDir = if toLand.Magnitude > 0.2 then toLand.Unit else root.CFrame.LookVector
+						root.CFrame = CFrame.lookAt(root.Position, root.Position + horizDir)
+						root.AssemblyLinearVelocity = horizDir * (horizDist * 1.72) + Vector3.new(0, 50, 0)
 
-					task.wait(0.58)
-					if rigObj.Alive then
-						local impactPos = root.Position - Vector3.new(0, 2.6, 0)
-						spawnGroundRing(impactPos, 2, 16, Color3.fromRGB(255, 170, 45), 0.55)
-						Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "GroundWave", Position = impactPos, Radius = 16, Theme = "MiniBoss" })
-						for _, plr in ipairs(Players:GetPlayers()) do
-							local pr = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-							if pr and (pr.Position - root.Position).Magnitude <= 16.5 then
-								CombatService.ResolveIncomingEnemyHit(plr, model, 38)
+						task.wait(0.55)
+						if rigObj.Alive and not rigObj.Transitioning then
+							local radius = if isP2 then 18 else 16
+							local impactPos = root.Position - Vector3.new(0, 2.6, 0)
+							spawnGroundRing(impactPos, 2, radius, Color3.fromRGB(255, 165, 38), 0.55)
+							Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "GroundWave", Position = impactPos, Radius = radius, Theme = "MiniBoss" })
+							local slamDmg = if isP2 then (if leapNum == 2 then 48 else 42) else 38
+							for _, plr in ipairs(Players:GetPlayers()) do
+								local pr = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+								if pr and (pr.Position - root.Position).Magnitude <= radius + 0.5 then
+									CombatService.ResolveIncomingEnemyHit(plr, model, slamDmg, unblockable)
+								end
 							end
 						end
 					end
 
 					rigObj.State = "Dance"
 					rigObj.StateStart = os.clock()
-					nextAttackAt = os.clock() + 3.0
+					nextAttackAt = os.clock() + (2.8 * cdScale)
 				else
-					-- ATAQUE 3: Canto Ritual + Giro del Sol (torbellino 360° estilo Odolwa)
+					-- ATAQUE 3: Canto + Giro Ritual del Sol (Fase 2: IMBLOQUEABLE + 6 llamas en espiral)
 					rigObj.State = "Chant"
 					rigObj.StateStart = os.clock()
 					hum:MoveTo(root.Position)
-					playShamanChantSound(root, 0.78, 0.9)
-					spawnGroundRing(root.Position - Vector3.new(0, 2.5, 0), 2, 13, Color3.fromRGB(255, 200, 60), 0.65)
-					task.wait(0.65)
-					if not rigObj.Alive then break end
+					playShamanChantSound(root, if isP2 then 0.72 else 0.78, 0.95)
+					spawnGroundRing(root.Position - Vector3.new(0, 2.5, 0), 2, 14, if isP2 then Color3.fromRGB(255, 30, 20) else Color3.fromRGB(255, 200, 60), 0.62)
+					task.wait(if isP2 then 0.52 else 0.65)
+					if not rigObj.Alive or rigObj.Transitioning then continue end
 
 					rigObj.State = "Spin"
 					rigObj.StateStart = os.clock()
 					rigObj.SpinYaw = 0
+					local spinDur = if isP2 then 1.65 else 1.35
 					if rigObj.SwordPart then
-						Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SwingTrail", Part = rigObj.SwordPart, Theme = "MiniBoss", Duration = 1.35 })
+						Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SwingTrail", Part = rigObj.SwordPart, Theme = "MiniBoss", Duration = spinDur })
 					end
 
-					local spinEnd = os.clock() + 1.35
+					local spinEnd = os.clock() + spinDur
 					local nextTick = os.clock()
-					while rigObj.Alive and os.clock() < spinEnd do
-						if type(model:GetAttribute("StunUntil")) == "number" and os.clock() < (model:GetAttribute("StunUntil") :: number) then
+					local flameCount = 0
+					while rigObj.Alive and not rigObj.Transitioning and os.clock() < spinEnd do
+						if not isP2 and type(model:GetAttribute("StunUntil")) == "number" and os.clock() < (model:GetAttribute("StunUntil") :: number) then
 							break
 						end
 						if targetRoot.Parent then
 							hum:MoveTo(targetRoot.Position)
 						end
 						if os.clock() >= nextTick then
-							nextTick = os.clock() + 0.34
+							nextTick = os.clock() + (if isP2 then 0.28 else 0.34)
+							-- Extra Fase 2: libera llamas rituales en espiral durante el giro
+							if isP2 and flameCount < 6 then
+								flameCount += 1
+								local ang = (flameCount / 6) * math.pi * 2
+								local fDir = Vector3.new(math.cos(ang), 0, math.sin(ang))
+								fireRitualFlame(root.Position + fDir * 3 + Vector3.new(0, 1.4, 0), fDir, model, 28, true)
+							end
 							for _, plr in ipairs(Players:GetPlayers()) do
 								local pr = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-								if pr and (pr.Position - root.Position).Magnitude <= 13.5 then
-									CombatService.ResolveIncomingEnemyHit(plr, model, 18)
+								if pr and (pr.Position - root.Position).Magnitude <= 14.0 then
+									CombatService.ResolveIncomingEnemyHit(plr, model, if isP2 then 24 else 18, unblockable)
 								end
 							end
 						end
-						task.wait(0.08)
+						task.wait(0.07)
 					end
 
-					-- Ventana de castigo breve tras el giro
+					-- Breve ventana de castigo tras el giro
 					rigObj.State = "Dance"
 					rigObj.StateStart = os.clock()
 					hum:MoveTo(root.Position)
-					task.wait(0.9)
-					nextAttackAt = os.clock() + 2.6
+					task.wait(if isP2 then 0.72 else 0.90)
+					nextAttackAt = os.clock() + (2.4 * cdScale)
 				end
 			else
-				-- Danza lateral chamánica (saltos cortos rodeando al jugador estilo Odolwa)
+				-- Danza lateral chamánica (saltos cortos rodeando al jugador)
 				if dist > 16 then
 					hum:MoveTo(targetRoot.Position)
 				elseif now >= nextHopAt then
-					nextHopAt = now + 1.15
+					nextHopAt = now + (if isP2 then 0.85 else 1.15)
 					strafeDir = if math.random() < 0.5 then -strafeDir else strafeDir
 					local side = root.CFrame.RightVector * strafeDir
-					local dest = root.Position + side * 11
-					hum:MoveTo(dest)
-					root.AssemblyLinearVelocity = side * 18 + Vector3.new(0, 14, 0)
+					hum:MoveTo(root.Position + side * 12)
+					root.AssemblyLinearVelocity = side * (if isP2 then 24 else 18) + Vector3.new(0, 15, 0)
 				end
 			end
 
-			task.wait(0.18)
+			task.wait(0.16)
 		end
 	end)
 
@@ -738,6 +1081,7 @@ function IncaGuardianService.Init()
 			end
 		end
 
+		-- Mantener Supay Chamán archivado (desactivado en esta versión); todo el código de 2 fases queda preservado arriba
 		local assets = ReplicatedStorage:FindFirstChild("Assets")
 		local enemies = assets and assets:FindFirstChild("Enemies")
 		if enemies then

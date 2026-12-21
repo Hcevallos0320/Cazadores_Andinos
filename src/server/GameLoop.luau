@@ -378,14 +378,18 @@ function GameLoop.AddKillReward(player: Player, coins: number)
 		stats = { Coins = 100, Kills = 0 }
 		playerStats[player] = stats
 	end
-	stats.Coins += coins
+	local finalCoins = coins
+	if player:GetAttribute("EquippedArmor") == "Armor_08_ConquistadorReal" then
+		finalCoins = math.floor(coins * 1.15 + 0.5)
+	end
+	stats.Coins += finalCoins
 	stats.Kills += 1
 	syncSessionCoins(player, stats.Coins, stats.Kills)
 
 	Remotes.Get("HUDUpdate"):FireClient(player, {
 		Coins = stats.Coins,
 		Kills = stats.Kills,
-		LastGain = coins,
+		LastGain = finalCoins,
 	})
 end
 

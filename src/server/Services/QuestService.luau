@@ -11,6 +11,7 @@ local Workspace = game:GetService("Workspace")
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 local ProgressionService = require(script.Parent:WaitForChild("ProgressionService"))
+local ArmorService = require(script.Parent:WaitForChild("ArmorService"))
 
 local QuestService = {}
 
@@ -527,6 +528,12 @@ local function completeStoryQuest(player: Player, q: StoryQuestDef, model: Model
 	if q.GrantsKey then
 		player:SetAttribute("HasLanternKey", true)
 		player:SetAttribute("HasBasilicaKey", true)
+		local okA, ArmorService = pcall(function()
+			return require(script.Parent:WaitForChild("ArmorService"))
+		end)
+		if okA and ArmorService then
+			ArmorService.GrantUnlock(player, "Armor_02_GuerreroCaranqui")
+		end
 		rewardSummary = "LLAVE DE LA BASÍLICA  ·  " .. rewardSummary
 		Remotes.Get("VendorNotify"):FireClient(player, {
 			Text = "¡Has obtenido la Llave de la Basílica!",

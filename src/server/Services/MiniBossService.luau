@@ -547,7 +547,20 @@ local function spawnMiniBoss()
 			end
 			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "DeathAshes", Position = rig.Root.Position + Vector3.new(0, 3, 0), Theme = "MiniBoss" })
 
-			-- Recompensas centralizadas (Monedas + XP + 1 Constelación garantizada + 40% extra + materiales)
+			-- Desbloqueo de armadura R15 (Armor_05_InquisidorVoto) + recompensas centralizadas (Monedas + XP + Constelaciones)
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local ch = plr.Character
+				local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if r and (r.Position - rig.HomeCF.Position).Magnitude <= LEASH_RADIUS then
+					plr:SetAttribute("DefeatedLaTunda", true)
+					local okA, ArmorService = pcall(function()
+						return require(script.Parent:WaitForChild("ArmorService"))
+					end)
+					if okA and ArmorService then
+						ArmorService.GrantUnlock(plr, "Armor_05_InquisidorVoto")
+					end
+				end
+			end
 			EnemyRewardService.DistributeDeathRewards(rig.Model, "MinijefeSalaLlave", FIXED_LEVEL, MAX_HP, nil)
 
 			broadcastMiniBossHUD({

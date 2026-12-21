@@ -752,6 +752,12 @@ local function spawnArchonBoss()
 				local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
 				if r and isPointInZone(r.Position, rig.ArenaZone) then
 					plr:SetAttribute("DefeatedArchonBoss", true)
+					local okA, ArmorService = pcall(function()
+						return require(script.Parent:WaitForChild("ArmorService"))
+					end)
+					if okA and ArmorService then
+						ArmorService.GrantUnlock(plr, "Armor_06_CaciqueAbismo")
+					end
 				end
 			end
 			EnemyRewardService.DistributeDeathRewards(rig.Model, "JefeCatacumbas", FIXED_LEVEL, MAX_HP, rig.LastTarget)
