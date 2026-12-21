@@ -25,12 +25,17 @@ local REMOTE_NAMES = {
 	"EnemyVFX",
 	"QuestDialog",
 	"QuestAction",
+	"MissionBoardOpen",
+	"MissionBoardAction",
+	"MissionTrackerUpdate",
+	"ShowcaseControl",
 	"DamaTapadaKillCinematic",
 	"DoorDialogue",
 	"InventoryUpdate",
 	"EquipItem",
 	"WeaponSwing",
 	"ZoneBanner",
+	"EnemyRewardCard",
 }
 
 local Remotes = {}

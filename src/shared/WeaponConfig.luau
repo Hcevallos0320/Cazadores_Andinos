@@ -3,7 +3,7 @@
 -- Incluye stats, subestadísticas Souls/Bloodborne, paletas anti-gris por MeshPart, estelas (Trail),
 -- clases de animación, costes de tienda/forja/misión/Robux y parámetros del Modo Celestial (12 combos).
 
-export type WeaponRarity = "Common" | "Rare" | "Legendary"
+export type WeaponRarity = "Common" | "Rare" | "Epic" | "Legendary"
 export type WeaponClass = "Rapier" | "MediumSword" | "Heavy" | "Spear"
 
 export type PartStyle = {
@@ -76,12 +76,14 @@ export type WeaponDef = {
 
 local WeaponConfig = {}
 
--- MODO PRUEBA: poner en false antes de publicar para restaurar precios en monedas, materiales y Gamepass ROBUX
-WeaponConfig.TEST_MODE_FREE = true
+-- Control único del modo de prueba (false = precios reales en Monedas, Plata y Constelaciones del Abismo)
+WeaponConfig.TEST_FREE_MODE = false
+WeaponConfig.TEST_MODE_FREE = WeaponConfig.TEST_FREE_MODE
 
 WeaponConfig.RARITY_COLORS = {
 	Common = Color3.fromRGB(165, 170, 180),
-	Rare = Color3.fromRGB(130, 110, 235),
+	Rare = Color3.fromRGB(72, 145, 245),
+	Epic = Color3.fromRGB(172, 78, 242),
 	Legendary = Color3.fromRGB(245, 195, 65),
 	Celestial = Color3.fromRGB(115, 220, 255),
 }
@@ -140,7 +142,7 @@ WeaponConfig.WEAPONS = {
 		Rarity = "Common",
 		WeaponClass = "MediumSword",
 		AcquireSource = "Shop",
-		Price = 160,
+		Price = 500,
 		Description = "Hoja Damasco con espinas negras, flores doradas y rubíes.",
 		SubstatSummary = "Sangrado I (+15/golpe, detona -10% HP) | Daño 22",
 		Damage = 22,
@@ -181,8 +183,8 @@ WeaponConfig.WEAPONS = {
 		Rarity = "Rare",
 		WeaponClass = "MediumSword",
 		AcquireSource = "Forge",
-		Price = 240,
-		MaterialCost = { EsenciaAyaHuma = 4 },
+		Price = 1350,
+		MaterialCost = { Plata = 6 },
 		Description = "Guarda de cóndor dorado con rubíes y empuñadura vino tinto.",
 		SubstatSummary = "+15% Crítico | -12% Stamina | Vel. 1.2 | Daño 32",
 		Damage = 32,
@@ -221,8 +223,8 @@ WeaponConfig.WEAPONS = {
 		Rarity = "Rare",
 		WeaponClass = "MediumSword",
 		AcquireSource = "Forge",
-		Price = 280,
-		MaterialCost = { EsenciaAyaHuma = 4, VeloDama = 1 },
+		Price = 1600,
+		MaterialCost = { Plata = 8 },
 		Description = "Espada gótica de acero oscuro con gema carmesí central.",
 		SubstatSummary = "Sangrado II (+22) | +15% Daño a Jefes | Daño 36",
 		Damage = 36,
@@ -260,8 +262,8 @@ WeaponConfig.WEAPONS = {
 		Rarity = "Rare",
 		WeaponClass = "Heavy",
 		AcquireSource = "Forge",
-		Price = 320,
-		MaterialCost = { EsenciaAyaHuma = 5, NucleoTunda = 1 },
+		Price = 1900,
+		MaterialCost = { Plata = 10, Constelacion = 1 },
 		Description = "Maza estrellada andina de bronce y oro con plumas rituales.",
 		SubstatSummary = "+35% Postura (Aturde 1.5s) | Rompe Guardia | Daño 44",
 		Damage = 44,
@@ -293,17 +295,17 @@ WeaponConfig.WEAPONS = {
 	},
 
 	-- ========================================================================
-	-- LEGENDARIAS (Gratis — Misiones y Jefes)
+	-- ÉPICAS (Forja — Jefes y Monedas)
 	-- ========================================================================
 	EspadonInquisidorAndino = {
 		Id = "EspadonInquisidorAndino",
 		DisplayName = "Espadón del Inquisidor Andino",
 		Order = 6,
-		Rarity = "Legendary",
+		Rarity = "Epic",
 		WeaponClass = "Heavy",
 		AcquireSource = "Boss",
-		Price = 480,
-		MaterialCost = { NucleoTunda = 1, EsenciaAyaHuma = 6 },
+		Price = 3400,
+		MaterialCost = { Plata = 14, Constelacion = 1 },
 		Description = "Espadón colosal de hierro gastado envuelto en cadenas.",
 		SubstatSummary = "+40 Postura | +15% HyperArmor | Golpe en Cono | Daño 58",
 		Damage = 58,
@@ -339,11 +341,11 @@ WeaponConfig.WEAPONS = {
 		Id = "TumiSacrificio",
 		DisplayName = "Tumi del Sacrificio",
 		Order = 7,
-		Rarity = "Legendary",
+		Rarity = "Epic",
 		WeaponClass = "Heavy",
 		AcquireSource = "Boss",
-		Price = 460,
-		MaterialCost = { NucleoTunda = 1, VeloDama = 1 },
+		Price = 4500,
+		MaterialCost = { Plata = 14, Constelacion = 1 },
 		Description = "Hacha ceremonial andina de oro con turquesas y plumas.",
 		SubstatSummary = "Sangrado III (+30, +10% Stamina al detonar) | +15% Fuego | Daño 52",
 		Damage = 52,
@@ -382,9 +384,9 @@ WeaponConfig.WEAPONS = {
 		Order = 8,
 		Rarity = "Legendary",
 		WeaponClass = "MediumSword",
-		AcquireSource = "Quest",
-		Price = 500,
-		MaterialCost = { NucleoIwia = 1, EsenciaAyaHuma = 4 },
+		AcquireSource = "Forge",
+		Price = 7500,
+		MaterialCost = { Plata = 16, Constelacion = 2 },
 		Description = "Roca volcánica dentada con runas incandescentes, cráneo y cadenas.",
 		SubstatSummary = "Quemadura 8 DPS (3s) | +5% Robo Vida | Ceniza -10% Def | Daño 55",
 		Damage = 55,
@@ -431,7 +433,7 @@ WeaponConfig.WEAPONS = {
 		IsRobux = true,
 		GamepassId = 0, -- Reemplazar con GamepassId real al publicar en Creator Hub
 		AcquireSource = "Robux",
-		Price = 650,
+		Price = 9200,
 		Description = "Hoja flamígera ondulada con alas doradas y pomo solar. [MODO CELESTIAL 12 COMBOS]",
 		SubstatSummary = "Quemadura 10 DPS | +12% Crit | -10% Stamina | +8% Vel | Celestial 12",
 		Damage = 54,
@@ -479,7 +481,7 @@ WeaponConfig.WEAPONS = {
 		IsRobux = true,
 		GamepassId = 0, -- Reemplazar con GamepassId real al publicar en Creator Hub
 		AcquireSource = "Robux",
-		Price = 650,
+		Price = 10000,
 		Description = "Lanza estelar plateada con figura alada sobre media luna y serpiente. [MODO CELESTIAL 12 COMBOS]",
 		SubstatSummary = "+15% Perforación | +15% Crit | -12% Stamina | +10% Alcance | Celestial 12",
 		Damage = 50,

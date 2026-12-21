@@ -338,15 +338,15 @@ function BasilicaPortalService.Init()
 
 		-- 3. Puerta con Llave de la Cámara del Mini-Jefe (Torre de la Linterna)
 		local function hasLanternKey(player: Player): boolean
-			if player:GetAttribute("HasLanternKey") == true then
+			if player:GetAttribute("HasLanternKey") == true or player:GetAttribute("HasBasilicaKey") == true then
 				return true
 			end
 			local bp = player:FindFirstChildOfClass("Backpack")
-			if bp and bp:FindFirstChild("Llave de la Linterna") then
+			if bp and (bp:FindFirstChild("Llave de la Basílica") or bp:FindFirstChild("Llave de la Linterna")) then
 				return true
 			end
 			local char = player.Character
-			if char and char:FindFirstChild("Llave de la Linterna") then
+			if char and (char:FindFirstChild("Llave de la Basílica") or char:FindFirstChild("Llave de la Linterna")) then
 				return true
 			end
 			return false
@@ -363,35 +363,73 @@ function BasilicaPortalService.Init()
 		end
 		local mbSpawn = (chamber:FindFirstChild("MiniBossSpawn") or chamber:FindFirstChild("MiniBossChamberSpawn")) :: BasePart?
 		if gateAnchor and mbSpawn then
+			-- Posicionar estrictamente en el lado exterior de la reja (Z=147.8) para jamás cruzarse con el lado interior
+			gateAnchor.Size = Vector3.new(8, 8, 2)
+			gateAnchor.CFrame = CFrame.new(3000.0, 212.5, 147.8)
+
 			local oldMb = gateAnchor:FindFirstChild("MiniBossGatePrompt")
 			if oldMb then
 				oldMb:Destroy()
 			end
 			local gatePrompt = Instance.new("ProximityPrompt")
 			gatePrompt.Name = "MiniBossGatePrompt"
-			gatePrompt.ObjectText = "Cámara de la Linterna"
-			gatePrompt.ActionText = "Abrir con Llave de la Linterna"
+			gatePrompt.ObjectText = "Cámara Superior — La Tunda"
+			gatePrompt.ActionText = "Abrir con Llave de la Basílica"
 			gatePrompt.KeyboardKeyCode = Enum.KeyCode.E
 			gatePrompt.HoldDuration = 0
-			gatePrompt.MaxActivationDistance = 14
-			gatePrompt.RequiresLineOfSight = false
+			gatePrompt.MaxActivationDistance = 7
+			gatePrompt.RequiresLineOfSight = true
 			gatePrompt.Parent = gateAnchor
 
 			gatePrompt.Triggered:Connect(function(player: Player)
+				-- Si ya la desbloqueó permanentemente, permitir acceso libre sin volver a pedir llave
+				if player:GetAttribute("UnlockedTundaChamber") == true then
+					chamber:SetAttribute("MiniBossDoorOpened", true)
+					return
+				end
 				if not hasLanternKey(player) then
 					Remotes.Get("VendorNotify"):FireClient(player, {
-						Text = "Cerrado — Necesitas la Llave de la Linterna",
+						Text = "Cerrado — Completa la misión de Cantuña para obtener la Llave de la Basílica.",
 						Success = false,
 					})
 					return
 				end
-				teleportWithFade(player, mbSpawn.CFrame, true, "TORRE DE LA LINTERNA — CÁMARA DEL MINI-JEFE", "Basilica")
+
+				-- DESBLOQUEO PERMANENTE POR JUGADOR (guardado en DataStore)
+				player:SetAttribute("UnlockedTundaChamber", true)
+				chamber:SetAttribute("MiniBossDoorOpened", true)
+				local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
+				local getFn = api and api:FindFirstChild("GetData")
+				local commitFn = api and api:FindFirstChild("CommitData")
+				local saveFn = api and api:FindFirstChild("ForceSave")
+				if getFn and getFn:IsA("BindableFunction") then
+					local data = getFn:Invoke(player)
+					if type(data) == "table" then
+						data.UnlockedTundaChamber = true
+						if commitFn and commitFn:IsA("BindableFunction") then
+							commitFn:Invoke(player, data)
+						end
+					end
+				end
+				if saveFn and saveFn:IsA("BindableFunction") then
+					task.spawn(function() saveFn:Invoke(player) end)
+				end
+
+				Remotes.Get("VendorNotify"):FireClient(player, {
+					Text = "¡Cámara de La Tunda desbloqueada permanentemente! Puedes pasar libremente.",
+					Success = true,
+					Golden = true,
+				})
 			end)
 		end
 
 		local mbExitTrigger = chamber:FindFirstChild("MiniBossExitTrigger") :: BasePart?
 		local mbReturn = chamber:FindFirstChild("MiniBossBridgeReturn") :: BasePart?
 		if mbExitTrigger and mbReturn then
+			-- Lado estrictamente interior mirando hacia afuera (Z=157.5), distancia corta (7) y RequiresLineOfSight=true
+			mbExitTrigger.Size = Vector3.new(8, 8, 2)
+			mbExitTrigger.CFrame = CFrame.new(3000.0, 212.5, 157.5)
+
 			local oldMbExit = mbExitTrigger:FindFirstChild("MiniBossExitPrompt")
 			if oldMbExit then
 				oldMbExit:Destroy()
@@ -402,8 +440,8 @@ function BasilicaPortalService.Init()
 			mbExitPrompt.ActionText = "Salir al Puente de las Bóvedas"
 			mbExitPrompt.KeyboardKeyCode = Enum.KeyCode.E
 			mbExitPrompt.HoldDuration = 0
-			mbExitPrompt.MaxActivationDistance = 14
-			mbExitPrompt.RequiresLineOfSight = false
+			mbExitPrompt.MaxActivationDistance = 7
+			mbExitPrompt.RequiresLineOfSight = true
 			mbExitPrompt.Parent = mbExitTrigger
 
 			mbExitPrompt.Triggered:Connect(function(player: Player)

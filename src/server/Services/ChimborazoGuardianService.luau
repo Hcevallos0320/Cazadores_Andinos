@@ -1,10 +1,11 @@
 --!strict
--- ChimborazoGuardianService.luau — Conecta al Anciano Guardián (GuardianChimborazo_NPC) en el fondo del pozo
--- con diálogos misteriosos sobre la leyenda de La Ciudad Oculta del Chimborazo y prepara CiudadOculta_EntranceTrigger.
+-- ChimborazoGuardianService.luau — Anciano Guardián de la Ciudad Perdida (animación Idle solemne + cristal rotativo
+-- + diálogo cinematográfico paginado + banner de entrada + cofres del Chimborazo)
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
@@ -12,33 +13,123 @@ local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 
 local ChimborazoGuardianService = {}
 
-local DIALOGUES = {
-	{
-		Title = "EL UMBRAL DEL GIGANTE DORMIDO",
-		Text = "Has descendido por las aguas que nadie se atreve a seguir, Cazador... Detrás de esa boca de piedra duerme la Ciudad Oculta del Chimborazo: calles milenarias de roca tallada y oro sagrado que el hielo escondió de los hombres.",
-		ButtonText = "Escuchar más",
-	},
-	{
-		Title = "ADVERTENCIA DEL GUARDIÁN",
-		Text = "Muchos bajaron buscando riquezas y ninguno volvió a ver la luna de Quito. La Ciudad Oculta no perdona a los codiciosos ni a los débiles... Afila tu acero, templa tu espíritu y recuerda mi voz cuando la niebla se abra ante ti.",
-		ButtonText = "Entendido",
-	},
+local GUARDIAN_PAGES: { string } = {
+	"Detente, viajero... Has descendido más allá de los murmullos de Quito, hasta el umbral que nadie osa nombrar.",
+	"Tras esta puerta grabada en oro antiguo duerme la Ciudad Perdida bajo los Andes: santuarios olvidados que el Chimborazo sepultó hace siglos.",
+	"Los sellos que guardan este paso aún resisten. Solo cuando un Cazador domine los horrores de la Basílica y venza las profundidades de las Catacumbas, la piedra cederá.",
+	"Templa tu hoja, fortalece tu espíritu y conquista el Abismo primero... Cuando estés listo, la Ciudad Perdida abrirá su destino ante ti.",
 }
 
-local playerDialogueIdx: { [Player]: number } = {}
 local lastTriggerToast: { [Player]: number } = {}
+
+local function setupGuardianIdleAnimation(npc: Model)
+	local headGroup = npc:FindFirstChild("HeadGroup")
+	local headAnchor = headGroup and headGroup:FindFirstChild("Head") :: BasePart?
+	local torsoGroup = npc:FindFirstChild("TorsoGroup")
+	local staffGroup = npc:FindFirstChild("CeremonialStaff")
+	local crystal = staffGroup and staffGroup:FindFirstChild("StaffFloatingCrystal") :: BasePart?
+	local sunHalo = staffGroup and staffGroup:FindFirstChild("StaffSunHalo") :: BasePart?
+
+	-- Guardar CFrames relativos iniciales de cabeza y torso para animación suave sin drift
+	local headBaseCF = if headAnchor then headAnchor.CFrame else nil
+	local headRelParts: { { Part: BasePart, Rel: CFrame } } = {}
+	if headGroup and headBaseCF then
+		for _, d in ipairs(headGroup:GetDescendants()) do
+			if d:IsA("BasePart") then
+				table.insert(headRelParts, { Part = d, Rel = headBaseCF:ToObjectSpace(d.CFrame) })
+			end
+		end
+	end
+
+	local torsoParts: { { Part: BasePart, BaseCF: CFrame } } = {}
+	if torsoGroup then
+		for _, d in ipairs(torsoGroup:GetDescendants()) do
+			if d:IsA("BasePart") then
+				table.insert(torsoParts, { Part = d, BaseCF = d.CFrame })
+			end
+		end
+	end
+
+	local crystalBaseCF = if crystal then crystal.CFrame else nil
+	local haloBaseCF = if sunHalo then sunHalo.CFrame else nil
+	local currentYaw = 0.0
+
+	RunService.Heartbeat:Connect(function(dt: number)
+		if not npc.Parent then
+			return
+		end
+		local t = os.clock()
+		local breathY = math.sin(t * 1.35) * 0.065
+
+		-- 1. Respiración solemne del torso y manto
+		for _, entry in ipairs(torsoParts) do
+			if entry.Part.Parent then
+				entry.Part.CFrame = entry.BaseCF * CFrame.new(0, breathY, 0)
+			end
+		end
+
+		-- 2. Giro suave de la cabeza mirando al jugador cercano (<= 24 studs)
+		if headBaseCF and #headRelParts > 0 then
+			local desiredYaw = math.sin(t * 0.45) * math.rad(6)
+			local nearestDist = 24.0
+			local nearestPos: Vector3? = nil
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if r then
+					local d = (r.Position - headBaseCF.Position).Magnitude
+					if d < nearestDist then
+						nearestDist = d
+						nearestPos = r.Position
+					end
+				end
+			end
+
+			if nearestPos then
+				local toPlr = Vector3.new(nearestPos.X - headBaseCF.Position.X, 0, nearestPos.Z - headBaseCF.Position.Z)
+				if toPlr.Magnitude > 0.5 then
+					local localDir = headBaseCF:VectorToObjectSpace(toPlr.Unit)
+					-- En Roblox LookVector apunta a -Z local
+					local yaw = math.atan2(-localDir.X, -localDir.Z)
+					desiredYaw = math.clamp(yaw, math.rad(-38), math.rad(38))
+				end
+			end
+
+			local alpha = math.clamp(dt * 3.5, 0, 1)
+			currentYaw = currentYaw + (desiredYaw - currentYaw) * alpha
+			local headAnimCF = headBaseCF * CFrame.new(0, breathY * 1.15, 0) * CFrame.Angles(math.rad(math.sin(t * 1.35) * 1.4), currentYaw, 0)
+			for _, entry in ipairs(headRelParts) do
+				if entry.Part.Parent then
+					entry.Part.CFrame = headAnimCF * entry.Rel
+				end
+			end
+		end
+
+		-- 3. Sol Andino / cristal flotante rotando lentamente sobre el báculo
+		local bob = math.sin(t * 2.1) * 0.14
+		if crystal and crystal.Parent and crystalBaseCF then
+			crystal.CFrame = CFrame.new(crystalBaseCF.Position + Vector3.new(0, bob, 0))
+				* CFrame.Angles(math.rad(45) + t * 0.55, t * 1.15, math.rad(45))
+		end
+		if sunHalo and sunHalo.Parent and haloBaseCF then
+			sunHalo.CFrame = CFrame.new(haloBaseCF.Position + Vector3.new(0, bob, 0))
+				* CFrame.Angles(math.rad(72) + math.sin(t * 1.1) * 0.18, -t * 0.85, 0)
+		end
+	end)
+end
 
 function ChimborazoGuardianService.Init()
 	local npc = Workspace:FindFirstChild("GuardianChimborazo_NPC", true)
 	if npc and npc:IsA("Model") then
-		local host = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("UpperTorso") or npc:FindFirstChildWhichIsA("BasePart")
+		local host = npc:FindFirstChild("HumanoidRootPart")
+			or npc:FindFirstChild("UpperTorso", true)
+			or npc:FindFirstChildWhichIsA("BasePart", true)
 		if host and host:IsA("BasePart") then
 			local prompt = host:FindFirstChild("TalkGuardianPrompt") :: ProximityPrompt?
 			if not prompt then
 				local p = Instance.new("ProximityPrompt")
 				p.Name = "TalkGuardianPrompt"
 				p.ActionText = "Hablar con el Anciano"
-				p.ObjectText = "Guardián del Chimborazo"
+				p.ObjectText = "Anciano Guardián"
 				p.KeyboardKeyCode = Enum.KeyCode.E
 				p.MaxActivationDistance = 14
 				p.RequiresLineOfSight = false
@@ -48,19 +139,27 @@ function ChimborazoGuardianService.Init()
 
 			if prompt then
 				prompt.Triggered:Connect(function(player: Player)
-					local idx = (playerDialogueIdx[player] or 0) % #DIALOGUES + 1
-					playerDialogueIdx[player] = idx
-					local entry = DIALOGUES[idx]
 					Remotes.Get("QuestDialog"):FireClient(player, {
-						Speaker = "ANCIANO GUARDIÁN DEL CHIMBORAZO",
-						Title = entry.Title,
-						Text = entry.Text,
-						ButtonText = entry.ButtonText,
+						Speaker = "ANCIANO GUARDIÁN",
+						SpeakerTitle = "CUSTODIO DE LA CIUDAD PERDIDA",
+						Title = "EL SELLO BAJO LOS ANDES",
+						Pages = GUARDIAN_PAGES,
+						NpcModel = npc,
+						ButtonText = "Seguiré mi camino",
 					})
 				end)
 			end
 		end
-		print("[ChimborazoGuardianService] GuardianChimborazo_NPC enlazado con diálogos de la Ciudad Oculta.")
+
+		setupGuardianIdleAnimation(npc)
+		print("[ChimborazoGuardianService] Anciano Guardián (rediseño solemne + báculo rotativo + diálogo cinematográfico) activo.")
+	end
+
+	-- Regla de lore: todo texto visible del mundo habla solo de Quito (sin 'Chimborazo')
+	local runes = Workspace:FindFirstChild("LostCity_DoorRunes", true)
+	local runeLbl = runes and runes:FindFirstChildWhichIsA("TextLabel", true)
+	if runeLbl then
+		(runeLbl :: TextLabel).Text = "✦  INTI  ·  QUITO ANTIGUO  ·  UMBRAL SELLADO  ✦"
 	end
 
 	-- Conectar CiudadOculta_EntranceTrigger -> Banner estilo Dark Souls / Elden Ring (cooldown 15s)
@@ -81,16 +180,15 @@ function ChimborazoGuardianService.Init()
 			end
 			lastTriggerToast[plr] = now
 			Remotes.Get("ZoneBanner"):FireClient(plr, {
-				Title = "CIUDAD OCULTA DEL CHIMBORAZO",
-				Subtitle = "SANTUARIO SUBTERRÁNEO DEL SOL",
+				Title = "CIUDAD PERDIDA BAJO QUITO",
+				Subtitle = "SANTUARIO SUBTERRÁNEO BAJO LA PIEDRA",
 				Duration = 4.0,
 			})
 		end)
-		print("[ChimborazoGuardianService] CiudadOculta_EntranceTrigger conectado a ZoneBanner (estilo Souls).")
+		print("[ChimborazoGuardianService] CiudadOculta_EntranceTrigger conectado a ZoneBanner.")
 	end
 
 	Players.PlayerRemoving:Connect(function(plr: Player)
-		playerDialogueIdx[plr] = nil
 		lastTriggerToast[plr] = nil
 	end)
 

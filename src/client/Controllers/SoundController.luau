@@ -244,55 +244,24 @@ function SoundController.PlaySFX(key: SFXKey, pitchMultiplier: number?)
 	end)
 end
 
-local function createMusicToggleHUD()
-	local plr = Players.LocalPlayer
-	local playerGui = plr:WaitForChild("PlayerGui")
-	if playerGui:FindFirstChild("MusicToggleHUD") then
-		return
+local musicLevelIdx = 1
+local MUSIC_LEVELS = { 1.0, 0.5, 0.0 }
+local MUSIC_LABELS = { "Música 100%", "Música 50%", "Música Mute" }
+
+function SoundController.CycleMusicVolume(): string
+	musicLevelIdx = (musicLevelIdx % #MUSIC_LEVELS) + 1
+	musicVolumeMult = MUSIC_LEVELS[musicLevelIdx]
+	if currentTrack and currentZone then
+		local baseVol = ZONE_MUSIC[currentZone].Volume
+		TweenService:Create(currentTrack, TweenInfo.new(0.25), {
+			Volume = baseVol * musicVolumeMult,
+		}):Play()
 	end
+	return MUSIC_LABELS[musicLevelIdx]
+end
 
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "MusicToggleHUD"
-	gui.ResetOnSpawn = false
-	gui.Parent = playerGui
-
-	local btn = Instance.new("TextButton")
-	btn.Name = "MusicVolButton"
-	btn.Size = UDim2.new(0, 128, 0, 30)
-	btn.Position = UDim2.new(1, -144, 1, -44)
-	btn.BackgroundColor3 = Color3.fromRGB(18, 16, 22)
-	btn.BackgroundTransparency = 0.22
-	btn.BorderSizePixel = 0
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 12
-	btn.TextColor3 = Color3.fromRGB(235, 210, 150)
-	btn.Text = "🔊 Música: 100%"
-	btn.Parent = gui
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 7)
-	corner.Parent = btn
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = Color3.fromRGB(170, 132, 62)
-	stroke.Thickness = 1.2
-	stroke.Parent = btn
-
-	local levels = { 1.0, 0.45, 0.0 }
-	local labels = { "🔊 Música: 100%", "🔉 Música: 45%", "🔇 Música: Off" }
-	local idx = 1
-
-	btn.MouseButton1Click:Connect(function()
-		idx = (idx % #levels) + 1
-		musicVolumeMult = levels[idx]
-		btn.Text = labels[idx]
-		if currentTrack and currentZone then
-			local baseVol = ZONE_MUSIC[currentZone].Volume
-			TweenService:Create(currentTrack, TweenInfo.new(0.25), {
-				Volume = baseVol * musicVolumeMult,
-			}):Play()
-		end
-	end)
+function SoundController.GetMusicLabel(): string
+	return MUSIC_LABELS[musicLevelIdx]
 end
 
 function SoundController.Init()
@@ -301,7 +270,6 @@ function SoundController.Init()
 	end
 	initialized = true
 
-	createMusicToggleHUD()
 	SoundController.SetZone(detectZoneByPosition())
 
 	-- 1. Cambios de zona por portales (BasilicaPortalService)

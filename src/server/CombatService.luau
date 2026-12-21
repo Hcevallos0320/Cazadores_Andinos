@@ -17,6 +17,7 @@ local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Co
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local ProceduralAnimator = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ProceduralAnimator"))
 local WeaponConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponConfig"))
+local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
 local ProgressionService = require(script.Parent:WaitForChild("Services"):WaitForChild("ProgressionService"))
 
 type PlayerCombatState = {
@@ -56,9 +57,77 @@ local celestialSpinners: { [Player]: { Halo: BasePart, Torso: BasePart } } = {}
 local onEnemyDamagedCallback: ((Player, Model, number, boolean) -> ())? = nil
 
 local PARRY_WINDOW = 0.28
-local DODGE_IFRAMES = 0.35
+local DODGE_IFRAMES = 0.25
 local DODGE_COOLDOWN = 1.05
 local STATUS_DECAY_SEC = 8.0
+
+-- Raycast estricto de línea de visión: impide golpear o detectar a través de paredes sólidas,
+-- ignorando por completo al NPC, otros NPCs, jugador objetivo, BossArenaZone, CanCollide=false y Transparency==1.
+function CombatService.HasLineOfSight(originPos: Vector3, targetPos: Vector3, ignoreInstances: { Instance }?): (boolean, BasePart?)
+	local diff = targetPos - originPos
+	if diff.Magnitude <= 0.5 then
+		return true, nil
+	end
+
+	local filterList: { Instance } = {}
+	if ignoreInstances then
+		for _, inst in ipairs(ignoreInstances) do
+			table.insert(filterList, inst)
+		end
+	end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Character then
+			table.insert(filterList, plr.Character)
+		end
+	end
+	for _, folderName in ipairs({ "Enemies", "InteriorEnemies", "CatacombsEnemies", "CentroHistoricoEnemies", "EliteEnemies" }) do
+		local f = Workspace:FindFirstChild(folderName)
+		if f then
+			table.insert(filterList, f)
+		end
+	end
+	-- Excluir zonas/triggers invisibles conocidos (BossArenaZone, etc.)
+	for _, chamberName in ipairs({ "BasilicaInteriorChamber", "CatacombsChamber" }) do
+		local ch = Workspace:FindFirstChild(chamberName)
+		if ch then
+			local bz = ch:FindFirstChild("BossArenaZone")
+			if bz then
+				table.insert(filterList, bz)
+			end
+		end
+	end
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.IgnoreWater = true
+
+	for _ = 1, 20 do
+		params.FilterDescendantsInstances = filterList
+		local res = Workspace:Raycast(originPos, diff, params)
+		if not res then
+			return true, nil
+		end
+		local hitPart = res.Instance
+		if hitPart:IsA("BasePart") then
+			local n = hitPart.Name
+			if not hitPart.CanCollide
+				or hitPart.Transparency >= 0.99
+				or n == "BossArenaZone"
+				or string.find(n, "NoCollide", 1, true)
+				or string.find(n, "Trigger", 1, true)
+				or string.find(n, "Spawn", 1, true)
+				or string.find(n, "VFX", 1, true)
+				or string.find(n, "Zone", 1, true)
+			then
+				table.insert(filterList, hitPart)
+				continue
+			end
+			return false, hitPart
+		end
+		return false, nil
+	end
+	return true, nil
+end
 
 local function getState(player: Player): PlayerCombatState
 	local st = states[player]
@@ -106,6 +175,12 @@ end
 local function getEquippedWeaponDef(player: Player): WeaponConfig.WeaponDef
 	local wId = player:GetAttribute("EquippedWeapon")
 	return WeaponConfig.Get(if type(wId) == "string" then wId else "EstoqueColonial")
+end
+
+local function getEffectiveEquippedWeaponStats(player: Player, wDef: WeaponConfig.WeaponDef): CombatBalanceConfig.EffectiveWeaponStats
+	local tier = tonumber(player:GetAttribute("EquippedWeaponTier")) or 1
+	local sub = tonumber(player:GetAttribute("EquippedWeaponSub")) or 0
+	return CombatBalanceConfig.ComputeEffectiveWeaponStats(wDef, tier, sub)
 end
 
 function CombatService.SetOnEnemyDamaged(cb: (Player, Model, number, boolean) -> ())
@@ -678,9 +753,9 @@ local function summonApocalypticLightPillar(player: Player, centerPos: Vector3, 
 end
 
 -- ============================================================================
--- RESOLUCIÓN DE GOLPE ENTRANTE (I-FRAMES, PARRY, HYPERARMOR, BLOQUEO, DEFENSA)
+-- RESOLUCIÓN DE GOLPE ENTRANTE (LOS ANTI-PAREDES, I-FRAMES, PARRY, IMBLOQUEABLE, BLOQUEO, DEFENSA)
 -- ============================================================================
-function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model, rawDamage: number): boolean
+function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model, rawDamage: number, isUnblockable: boolean?): boolean
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -688,10 +763,22 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		return false
 	end
 
+	-- 0. Verificación obligatoria de línea de visión (PROHIBIDO pegar a través de muros o rejas cerradas)
+	local dRoot = demonModel and demonModel:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if dRoot then
+		local losOrigin = dRoot.Position + Vector3.new(0, 1.5, 0)
+		local losTarget = root.Position + Vector3.new(0, 1.5, 0)
+		local hasLOS, blocker = CombatService.HasLineOfSight(losOrigin, losTarget, { demonModel, char })
+		if not hasLOS then
+			warn(string.format("[CombatDiag] Ataque de %s cancelado — Bloqueado por: %s", demonModel.Name, blocker and blocker:GetFullName() or "Obstáculo"))
+			return false
+		end
+	end
+
 	local st = getState(player)
 	local now = os.clock()
 
-	-- 1. Invulnerabilidad de Esquive (0.35s i-frames)
+	-- 1. Invulnerabilidad de Esquive (0.25s i-frames — esquiva incluso ataques rojos imbloqueables)
 	if now < st.DodgeIframeEnd then
 		Remotes.Get("CombatFeedback"):FireClient(player, {
 			Position = root.Position + Vector3.new(0, 3.0, 0),
@@ -702,24 +789,45 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		return false
 	end
 
-	-- 2. Bloqueo Perfecto / Parry (ventana de 0.28s) -> 0% daño + Aturde 1.4s + Riposte + 2 Combo
-	if st.IsBlocking and (now - st.BlockStartTime) <= PARRY_WINDOW then
-		demonModel:SetAttribute("StunUntil", now + 1.4)
-		ProceduralAnimator.TriggerParryStun(demonModel, 1.4)
+	-- 2. Bloqueo Perfecto / Parry (ventana de 0.28s en ataques bloqueables) -> 0% daño + 1.2s Stun (o postura en Jefes) + cancela endlag
+	if not isUnblockable and st.IsBlocking and (now - st.BlockStartTime) <= PARRY_WINDOW then
+		local isBossLike = (demonModel:GetAttribute("StunImmuneBasic") == true or demonModel:GetAttribute("IsBoss") == true or demonModel:GetAttribute("IsMiniBoss") == true)
+		if isBossLike then
+			-- En Jefes/Minijefes reduce postura; al llegar a 0 produce un desequilibrio breve (0.85s)
+			local curPosture = tonumber(demonModel:GetAttribute("BossPosture")) or 100
+			local nextPosture = curPosture - 35
+			if nextPosture <= 0 then
+				demonModel:SetAttribute("BossPosture", 100)
+				demonModel:SetAttribute("StunUntil", now + 0.85)
+				ProceduralAnimator.TriggerParryStun(demonModel, 0.85)
+			else
+				demonModel:SetAttribute("BossPosture", nextPosture)
+			end
+		else
+			demonModel:SetAttribute("StunUntil", now + 1.2)
+			ProceduralAnimator.TriggerParryStun(demonModel, 1.2)
+		end
+
+		-- Cancelar endlag del jugador en servidor para contraataque instantáneo
+		lastAttackTime[player] = 0
+
 		local demonHum = demonModel:FindFirstChildOfClass("Humanoid")
 		local demonRoot = demonModel:FindFirstChild("HumanoidRootPart") :: BasePart?
 
 		local wDef = getEquippedWeaponDef(player)
-		local riposteDmg = math.floor(wDef.Damage * 1.45 + 0.5)
+		local effW = getEffectiveEquippedWeaponStats(player, wDef)
+		local riposteDmg = math.floor(effW.Damage * 1.45 + 0.5)
 		if st.CelestialActive then
 			riposteDmg = math.floor(riposteDmg * 1.25 + 0.5)
 		end
 
 		if demonHum and demonRoot and demonHum.Health > 0 then
 			demonHum:TakeDamage(riposteDmg)
-			local pushDir = (demonRoot.Position - root.Position) * Vector3.new(1, 0, 1)
-			pushDir = if pushDir.Magnitude > 0.01 then pushDir.Unit else root.CFrame.LookVector
-			demonRoot.AssemblyLinearVelocity = pushDir * (Config.Sword.KnockbackSpeed * 1.35) + Vector3.new(0, 12, 0)
+			if not isBossLike then
+				local pushDir = (demonRoot.Position - root.Position) * Vector3.new(1, 0, 1)
+				pushDir = if pushDir.Magnitude > 0.01 then pushDir.Unit else root.CFrame.LookVector
+				demonRoot.AssemblyLinearVelocity = pushDir * (Config.Sword.KnockbackSpeed * 1.25) + Vector3.new(0, 10, 0)
+			end
 
 			local hl = Instance.new("Highlight")
 			hl.FillColor = Color3.fromRGB(255, 225, 85)
@@ -727,9 +835,9 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 			hl.FillTransparency = 0.25
 			hl.Adornee = demonModel
 			hl.Parent = demonModel
-			Debris:AddItem(hl, 1.0)
+			Debris:AddItem(hl, 0.9)
 
-			createImpactBurst(demonRoot.Position + Vector3.new(0, 2.0, 0), Color3.fromRGB(255, 235, 110), Color3.fromRGB(255, 255, 255), 24, 1.1)
+			createImpactBurst(demonRoot.Position + Vector3.new(0, 2.0, 0), Color3.fromRGB(255, 235, 110), Color3.fromRGB(115, 232, 255), 26, 1.15)
 
 			if onEnemyDamagedCallback then
 				onEnemyDamagedCallback(player, demonModel, riposteDmg, true)
@@ -744,16 +852,14 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		return false
 	end
 
-	-- Aplicar reducción por Defense + HyperArmor durante ataques pesados (Espadón Inquisidor +15%)
+	-- Pipeline centralizado de daño entrante: varianza 0.92..1.08 + defensa tope 55% + HyperArmor
 	local defReduction = ProgressionService.GetDefenseReduction(player)
 	local hasHyperArmor = (now < st.HyperArmorEnd and st.HyperArmorDef > 0)
-	if hasHyperArmor then
-		defReduction = math.min(0.75, defReduction + st.HyperArmorDef)
-	end
-	local effectiveDamage = math.max(1, math.floor(rawDamage * (1 - defReduction) + 0.5))
+	local extraHA = if hasHyperArmor then st.HyperArmorDef else 0
+	local effectiveDamage = CombatBalanceConfig.ComputeIncomingPlayerDamage(rawDamage, defReduction, extraHA)
 
-	-- 3. Bloqueo normal -> Reduce 70% del daño
-	if st.IsBlocking then
+	-- 3. Bloqueo normal (solo funciona contra ataques bloqueables; los rojos pesados rompen guardia)
+	if st.IsBlocking and not isUnblockable then
 		local reduced = math.max(1, math.floor(effectiveDamage * 0.30 + 0.5))
 		hum:TakeDamage(reduced)
 		createImpactBurst(root.Position + root.CFrame.LookVector * 2.0, Color3.fromRGB(180, 220, 255), Color3.fromRGB(255, 255, 255), 10, 0.8)
@@ -764,6 +870,14 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 			Label = string.format("BLOQUEADO -%d", reduced),
 		})
 		return hum.Health <= 0
+	elseif st.IsBlocking and isUnblockable then
+		st.IsBlocking = false
+		Remotes.Get("CombatFeedback"):FireClient(player, {
+			Position = root.Position + Vector3.new(0, 3.2, 0),
+			Damage = effectiveDamage,
+			IsCrit = false,
+			Label = string.format("¡IMBLOQUEABLE! -%d", effectiveDamage),
+		})
 	end
 
 	-- 4. Golpe recibido (HyperArmor no rompe el combo)
@@ -1070,13 +1184,14 @@ function CombatService.PerformAttack(player: Player, rawComboStep: unknown)
 	end
 
 	local wDef = getEquippedWeaponDef(player)
+	local effW = getEffectiveEquippedWeaponStats(player, wDef)
 	local maxSteps = 4
 	local comboStep = 1
 	if type(rawComboStep) == "number" then
 		comboStep = math.clamp(math.floor(rawComboStep), 1, maxSteps)
 	end
 
-	local effectiveSpeed = wDef.AttackSpeed
+	local effectiveSpeed = effW.AttackSpeed
 	if st.CelestialActive and st.CelestialType == "ApocalypticStar" then
 		effectiveSpeed *= 1.25 -- +25% velocidad de ataque en Ascensión Apocalíptica
 	end
@@ -1176,9 +1291,9 @@ function CombatService.PerformAttack(player: Player, rawComboStep: unknown)
 				damagedModels[enemyModel] = true
 				local eStatus = getEnemyStatus(enemyModel)
 
-				local critChance = wDef.CritChance or 0.05
+				local critChance = effW.CritChance
 				local isCrit = math.random() <= critChance
-				local dmgFloat = wDef.Damage * (if isCrit then 1.5 else 1.0)
+				local dmgFloat = effW.Damage * (if isCrit then effW.CritMultiplier else 1.0)
 				if isFinisher then
 					dmgFloat *= 1.30
 				end
@@ -1215,8 +1330,9 @@ function CombatService.PerformAttack(player: Player, rawComboStep: unknown)
 
 				-- Buffs de pociones, habilidad R y mejoras de herrero
 				local furyEnd = player:GetAttribute("FuryBuffEnd")
-				if type(furyEnd) == "number" and now < furyEnd then
-					dmgFloat *= 1.30
+				local andeanEnd = player:GetAttribute("AndeanFuryEnd")
+				if (type(furyEnd) == "number" and now < furyEnd) or (type(andeanEnd) == "number" and now < andeanEnd) then
+					dmgFloat *= 1.25
 				end
 				local volcEnd = player:GetAttribute("VolcanoFuryEnd")
 				if type(volcEnd) == "number" and now < volcEnd then
@@ -1274,8 +1390,8 @@ function CombatService.PerformAttack(player: Player, rawComboStep: unknown)
 					end
 				end
 
-				-- Substat: Ruptura de Postura / GuardBreak (Macana +35, Inquisidor +40 -> Stun 1.5s)
-				if wDef.PoiseDamage and wDef.PoiseDamage > 0 and enemyHum.Health > 0 then
+				-- Substat: Ruptura de Postura / GuardBreak (respetando inmunidad al aturdimiento básico en Jefes/Minijefes)
+				if wDef.PoiseDamage and wDef.PoiseDamage > 0 and enemyHum.Health > 0 and enemyModel:GetAttribute("StunImmuneBasic") ~= true then
 					local poiseGain = wDef.PoiseDamage * (if isFinisher then 1.3 else 1.0)
 					eStatus.Poise += poiseGain
 					eStatus.LastPoiseHit = now

@@ -14,6 +14,7 @@ local Workspace = game:GetService("Workspace")
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local WeaponConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponConfig"))
+local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
 local ProceduralWeaponAnimator = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("ProceduralWeaponAnimator"))
 local SoundController = require(script.Parent:WaitForChild("Controllers"):WaitForChild("SoundController"))
 local CombatController = require(script.Parent:WaitForChild("Controllers"):WaitForChild("CombatController"))
@@ -370,8 +371,13 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 			return
 		end
 		local wDef = getEquippedWeaponDef(char)
+		local effW = CombatBalanceConfig.ComputeEffectiveWeaponStats(
+			wDef,
+			tonumber(player:GetAttribute("EquippedWeaponTier")) or 1,
+			tonumber(player:GetAttribute("EquippedWeaponSub")) or 0
+		)
 		local isCelestial = (player:GetAttribute("CelestialActive") == true)
-		local effectiveSpeed = wDef.AttackSpeed
+		local effectiveSpeed = effW.AttackSpeed
 		if isCelestial and player:GetAttribute("CelestialType") == "ApocalypticStar" then
 			effectiveSpeed *= 1.25
 		end
@@ -498,22 +504,22 @@ feedbackRemote.OnClientEvent:Connect(function(data: {
 	local isFinisher = (data.IsFinisher == true) or (data.ComboStep == 4)
 
 	if data.IsCrit then
-		showFloatingText(data.Position, string.format("CRÍTICO -%d!", data.Damage), Color3.fromRGB(245, 48, 48), 28)
+		showFloatingText(data.Position, string.format("CRÍTICO -%d!", data.Damage), Color3.fromRGB(255, 214, 68), 30)
 	elseif isFinisher then
-		showFloatingText(data.Position, string.format("REMATE -%d!", data.Damage), Color3.fromRGB(255, 170, 75), 28)
+		showFloatingText(data.Position, string.format("REMATE -%d!", data.Damage), Color3.fromRGB(255, 198, 92), 27)
 	else
 		showFloatingText(data.Position, string.format("-%d", data.Damage), Color3.fromRGB(255, 255, 255), 22)
 	end
 
-	-- Hitstop breve (0.04s) + micro camera shake al conectar
+	-- Hitstop ligero (0.04s) + micro camera shake al conectar combos (sin trabar movimiento)
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if root then
 		local prevVel = root.AssemblyLinearVelocity
-		root.AssemblyLinearVelocity = Vector3.zero
-		task.delay(math.clamp(wDef.HitstopSec, 0.04, 0.07), function()
+		root.AssemblyLinearVelocity = Vector3.new(prevVel.X * 0.25, prevVel.Y, prevVel.Z * 0.25)
+		task.delay(0.04, function()
 			if root and root.Parent then
-				root.AssemblyLinearVelocity = prevVel * 0.4
+				root.AssemblyLinearVelocity = Vector3.new(prevVel.X * 0.65, root.AssemblyLinearVelocity.Y, prevVel.Z * 0.65)
 			end
 		end)
 	end
@@ -526,14 +532,31 @@ parryRemote.OnClientEvent:Connect(function(data: { Position: Vector3, Damage: nu
 		return
 	end
 	isBlocking = false
-	if player.Character then
-		local wDef = getEquippedWeaponDef(player.Character)
-		ProceduralWeaponAnimator.SetBlocking(player.Character, false)
-		ProceduralWeaponAnimator.PlayComboAttack(player.Character, wDef.WeaponClass, 2, 1.4, Color3.fromRGB(255, 235, 95), Color3.fromRGB(255, 255, 255), true)
+	-- Cancelar endlag en cliente para contraataque instantáneo tras Parry
+	lastAttackTime = 0
+	SoundController.PlaySFX("ParryClang", 1.05)
+
+	local char = player.Character
+	if char then
+		local wDef = getEquippedWeaponDef(char)
+		ProceduralWeaponAnimator.SetBlocking(char, false)
+		ProceduralWeaponAnimator.PlayComboAttack(char, wDef.WeaponClass, 2, 1.45, Color3.fromRGB(115, 232, 255), Color3.fromRGB(255, 235, 95), true)
+		-- Hitstop de Parry (0.06s)
+		local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if root then
+			local prevVel = root.AssemblyLinearVelocity
+			root.AssemblyLinearVelocity = Vector3.zero
+			task.delay(0.06, function()
+				if root and root.Parent then
+					root.AssemblyLinearVelocity = prevVel * 0.45
+				end
+			end)
+		end
 	end
 
-	showFloatingText(data.Position, string.format("✦ PARRY! -%d ✦", data.Damage), Color3.fromRGB(255, 230, 95), 30)
-	shakeIntensity = 0.52
+	-- Texto flotante celeste brillante para Parry
+	showFloatingText(data.Position, string.format("PARRY! -%d", data.Damage), Color3.fromRGB(94, 234, 248), 31)
+	shakeIntensity = 0.56
 	shakeEnd = os.clock() + 0.16
 end)
 

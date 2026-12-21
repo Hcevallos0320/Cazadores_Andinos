@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cazadores Andinos: La Basílica — Showcase 3D &amp; Tráiler 9:16 (Quito)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500;1,600&family=Montserrat:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="mode-interactive">
+  <div id="stage-shell">
+    <div id="viewport-9x16">
+      <canvas id="gl-canvas"></canvas>
+
+      <!-- Viñeta oscura cinematográfica + degradado de legibilidad -->
+      <div class="vignette"></div>
+      <div id="text-scrim" class="text-scrim"></div>
+      <div id="fade-curtain" class="fade-curtain"></div>
+
+      <!-- ZONA SEGURA TIKTOK (15% superior, 22% inferior, 14% borde derecho libres) -->
+      <div id="tiktok-safe">
+        <!-- Tarjeta editorial de escenas 1–7 -->
+        <div id="editorial-card" class="editorial-card">
+          <div id="card-kicker" class="card-kicker">QUITO · LA NOCHE DEL PACTO</div>
+          <div id="card-rule" class="card-rule"></div>
+          <h1 id="card-title" class="card-title">LA PIEDRA QUE FALTÓ</h1>
+          <p id="card-subtitle" class="card-subtitle">«En el corazón de Quito... una sola piedra selló el abismo.»</p>
+          <div id="card-pills" class="card-pills"></div>
+        </div>
+
+        <!-- Pantalla de cierre icónica (Escena 8) -->
+        <div id="closing-screen" class="closing-screen">
+          <div class="closing-kicker">QUITO · FANTASÍA OSCURA ANDINA</div>
+          <div class="closing-rule"></div>
+          <div class="closing-title">CAZADORES<br />ANDINOS</div>
+          <div class="closing-sub">— LA BASÍLICA —</div>
+          <div id="closing-release" class="closing-release">PRÓXIMAMENTE EN ROBLOX</div>
+          <div class="closing-quote">« Wañunqanki... o cazarás en las sombras »</div>
+        </div>
+      </div>
+
+      <!-- Ficha lateral desplegable de mecánicas (solo Modo Interactivo) -->
+      <aside id="lore-drawer" class="lore-drawer">
+        <div class="drawer-header">
+          <span class="drawer-kicker">CODEX DE QUITO</span>
+          <button id="btn-close-drawer" class="icon-btn" title="Cerrar ficha">✕</button>
+        </div>
+        <h3 id="drawer-title">La Piedra que Faltó</h3>
+        <p id="drawer-desc"></p>
+        <ul id="drawer-stats" class="drawer-stats"></ul>
+      </aside>
+
+      <!-- Barra superior discreta (solo Modo Interactivo) -->
+      <header id="interactive-top" class="interactive-top">
+        <div class="top-brand">
+          <span class="dot"></span>
+          <span>SHOWCASE 3D · QUITO (9:16)</span>
+        </div>
+        <div class="top-actions">
+          <button id="btn-lore" class="chip-btn">Ficha del Juego</button>
+          <button id="btn-hide-ui" class="chip-btn" title="Tecla H">[H] Ocultar UI</button>
+        </div>
+      </header>
+
+      <!-- Panel minimalista inferior (solo Modo Interactivo, oculto en Modo Video) -->
+      <footer id="interactive-dock" class="interactive-dock">
+        <div class="dock-primary">
+          <button id="btn-play-video" class="btn-gold">▶ Modo Video TikTok (9:16)</button>
+          <button id="btn-export-mp4" class="btn-outline">⬇ Exportar Video (1080×1920)</button>
+        </div>
+        <div id="scene-tabs" class="scene-tabs"></div>
+        <div class="dock-hint">Arrastra para orbitar · Rueda para zoom · [Espacio] Pausa · [H] Ocultar UI</div>
+      </footer>
+
+      <!-- Botón flotante para salir del Modo Video (se oculta al exportar) -->
+      <button id="btn-exit-video" class="btn-exit-video">✕ Volver al Tour [Esc]</button>
+    </div>
+  </div>
+
+  <!-- Audio de la Banda Sonora Andina Original -->
+  <audio id="soundtrack" src="soundtrack_quito.wav" preload="auto"></audio>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

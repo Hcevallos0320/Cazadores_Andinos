@@ -7,6 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 
 local WeaponConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponConfig"))
+local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 local ProgressionService = require(script.Parent:WaitForChild("ProgressionService"))
 local QuestService = require(script.Parent:WaitForChild("QuestService"))
@@ -40,6 +41,13 @@ PlayerDataService.ARMORS = {
 		MaxHPBonus = 0,
 		DefenseBonus = 0.0,
 		AccentColor = Color3.fromRGB(95, 82, 72),
+	},
+	ArmaduraExplorador = {
+		Id = "ArmaduraExplorador",
+		DisplayName = "Cota del Explorador Quiteño",
+		MaxHPBonus = 22,
+		DefenseBonus = 0.03,
+		AccentColor = Color3.fromRGB(142, 146, 156),
 	},
 	ArmaduraBasilica = {
 		Id = "ArmaduraBasilica",
@@ -124,6 +132,8 @@ function PlayerDataService.PushLiveServicesToSession(player: Player)
 
 	local quests = QuestService.ExportData(player)
 	data.Quests = quests
+	data.QuestProgress = QuestService.ExportProgress(player)
+	data.ActiveContract = QuestService.ExportContract(player)
 	if type(data.CompletedQuests) ~= "table" then
 		data.CompletedQuests = {}
 	end
@@ -161,17 +171,32 @@ function PlayerDataService.LoadPlayer(player: Player)
 		return
 	end
 
-	-- 1. Atributos base y bonos de armadura/arma equipada
-	local armorDef = PlayerDataService.ARMORS[tostring(data.EquippedArmor or "PeregrinoParamo")]
-	local weaponDef = PlayerDataService.WEAPONS[tostring(data.EquippedWeapon or "EstoqueColonial")]
-	player:SetAttribute("EquippedWeapon", tostring(data.EquippedWeapon or "EstoqueColonial"))
-	player:SetAttribute("EquippedArmor", tostring(data.EquippedArmor or "PeregrinoParamo"))
+	-- 1. Atributos base y bonos de armadura/arma equipada (escalados 1.0 -> 5.0)
+	local eqWId = tostring(data.EquippedWeapon or "EstoqueColonial")
+	local eqAId = tostring(data.EquippedArmor or "PeregrinoParamo")
+	local armorDef = PlayerDataService.ARMORS[eqAId] or PlayerDataService.ARMORS.PeregrinoParamo
+	local weaponDef = PlayerDataService.WEAPONS[eqWId]
+	local wlMap = if type(data.WeaponLevels) == "table" then data.WeaponLevels else {}
+	local alMap = if type(data.ArmorLevels) == "table" then data.ArmorLevels else {}
+	local eqWL = CombatBalanceConfig.NormalizeWeaponLevel(wlMap[eqWId])
+	local eqAL = CombatBalanceConfig.NormalizeEquipmentLevel(alMap[eqAId])
+	local effArmor = CombatBalanceConfig.ComputeEffectiveArmorStats(armorDef, eqAL.Tier, eqAL.Sub)
+
+	player:SetAttribute("EquippedWeapon", eqWId)
+	player:SetAttribute("EquippedWeaponTier", eqWL.Tier)
+	player:SetAttribute("EquippedWeaponSub", eqWL.Sub)
+	player:SetAttribute("EquippedArmor", eqAId)
+	player:SetAttribute("EquippedArmorTier", eqAL.Tier)
+	player:SetAttribute("EquippedArmorSub", eqAL.Sub)
 	player:SetAttribute("EquippedWeaponDamageMult", if weaponDef and weaponDef.DamageMult then weaponDef.DamageMult else 1.0)
-	player:SetAttribute("ArmorMaxHPBonus", if armorDef and armorDef.MaxHPBonus then armorDef.MaxHPBonus else 0)
-	player:SetAttribute("ArmorDefenseBonus", if armorDef and armorDef.DefenseBonus then armorDef.DefenseBonus else 0)
+	player:SetAttribute("ArmorMaxHPBonus", effArmor.MaxHPBonus)
+	player:SetAttribute("ArmorDefenseBonus", effArmor.DefenseBonus)
 	player:SetAttribute("WeaponDamageMult", tonumber(data.WeaponDamageMult) or 1.0)
 	player:SetAttribute("ShieldMaxHPBonus", math.floor(tonumber(data.ShieldMaxHPBonus) or 0))
-	player:SetAttribute("HasLanternKey", data.HasLanternKey == true)
+	local hasKey = data.HasLanternKey == true or (type(data.KeyItems) == "table" and data.KeyItems.LlaveBasilica == true)
+	player:SetAttribute("HasLanternKey", hasKey)
+	player:SetAttribute("HasBasilicaKey", hasKey)
+	player:SetAttribute("UnlockedTundaChamber", data.UnlockedTundaChamber == true)
 	player:SetAttribute("DefeatedArchonBoss", data.DefeatedArchonBoss == true)
 
 	-- 2. Monedas y bajas
@@ -213,7 +238,12 @@ function PlayerDataService.LoadPlayer(player: Player)
 			end
 		end
 	end
-	QuestService.ApplySavedData(player, questsMap)
+	QuestService.ApplySavedData(
+		player,
+		questsMap,
+		if type(data.QuestProgress) == "table" then data.QuestProgress else nil,
+		if type(data.ActiveContract) == "table" then data.ActiveContract else nil
+	)
 
 	PlayerDataService.SyncUI(player)
 end
@@ -344,12 +374,22 @@ function PlayerDataService.GrantArmor(player: Player, armorId: string, autoEquip
 	if not owned then
 		table.insert(data.OwnedArmors, armorId)
 	end
+	if type(data.ArmorLevels) ~= "table" then
+		data.ArmorLevels = {}
+	end
+	if type(data.ArmorLevels[armorId]) ~= "table" then
+		data.ArmorLevels[armorId] = { Tier = 1, Sub = 0 }
+	end
 	if autoEquip and PlayerDataService.ARMORS[armorId] then
 		local def = PlayerDataService.ARMORS[armorId]
+		local al = CombatBalanceConfig.NormalizeEquipmentLevel(data.ArmorLevels[armorId])
+		local effA = CombatBalanceConfig.ComputeEffectiveArmorStats(def, al.Tier, al.Sub)
 		data.EquippedArmor = armorId
 		player:SetAttribute("EquippedArmor", armorId)
-		player:SetAttribute("ArmorMaxHPBonus", def.MaxHPBonus or 0)
-		player:SetAttribute("ArmorDefenseBonus", def.DefenseBonus or 0)
+		player:SetAttribute("EquippedArmorTier", al.Tier)
+		player:SetAttribute("EquippedArmorSub", al.Sub)
+		player:SetAttribute("ArmorMaxHPBonus", effA.MaxHPBonus)
+		player:SetAttribute("ArmorDefenseBonus", effA.DefenseBonus)
 		ProgressionService.RefreshCharacterStats(player, false)
 	end
 	PlayerDataService.CommitData(player, data)
@@ -365,7 +405,14 @@ function PlayerDataService.EquipWeapon(player: Player, weaponId: string): boolea
 	end
 	local def = PlayerDataService.WEAPONS[weaponId]
 	data.EquippedWeapon = weaponId
+	if type(data.WeaponLevels) ~= "table" then
+		data.WeaponLevels = {}
+	end
+	local wl = CombatBalanceConfig.NormalizeWeaponLevel(data.WeaponLevels[weaponId])
+	data.WeaponLevels[weaponId] = wl
 	player:SetAttribute("EquippedWeapon", weaponId)
+	player:SetAttribute("EquippedWeaponTier", wl.Tier)
+	player:SetAttribute("EquippedWeaponSub", wl.Sub)
 	player:SetAttribute("EquippedWeaponDamageMult", def.DamageMult or 1.0)
 	PlayerDataService.CommitData(player, data)
 	return true
@@ -381,9 +428,17 @@ function PlayerDataService.EquipArmor(player: Player, armorId: string): boolean
 	end
 	local def = PlayerDataService.ARMORS[armorId]
 	data.EquippedArmor = armorId
+	if type(data.ArmorLevels) ~= "table" then
+		data.ArmorLevels = {}
+	end
+	local al = CombatBalanceConfig.NormalizeEquipmentLevel(data.ArmorLevels[armorId])
+	data.ArmorLevels[armorId] = al
+	local effA = CombatBalanceConfig.ComputeEffectiveArmorStats(def, al.Tier, al.Sub)
 	player:SetAttribute("EquippedArmor", armorId)
-	player:SetAttribute("ArmorMaxHPBonus", def.MaxHPBonus or 0)
-	player:SetAttribute("ArmorDefenseBonus", def.DefenseBonus or 0)
+	player:SetAttribute("EquippedArmorTier", al.Tier)
+	player:SetAttribute("EquippedArmorSub", al.Sub)
+	player:SetAttribute("ArmorMaxHPBonus", effA.MaxHPBonus)
+	player:SetAttribute("ArmorDefenseBonus", effA.DefenseBonus)
 	ProgressionService.RefreshCharacterStats(player, false)
 	PlayerDataService.CommitData(player, data)
 	return true

@@ -14,21 +14,28 @@ local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
+local OverheadHealthBar = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("OverheadHealthBar"))
 local CombatService = require(script.Parent.Parent:WaitForChild("CombatService"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 local ProgressionService = require(script.Parent:WaitForChild("ProgressionService"))
+local EnemyRewardService = require(script.Parent:WaitForChild("EnemyRewardService"))
 
 local MiniBossService = {}
 
-local MINIBOSS_NAME = "LA TUNDA — ACECHADORA CARMESÍ"
-local MAX_HP = 1300
-local WALK_SPEED = 19.0
-local AGGRO_RADIUS = 32
+local MB_STATS = CombatBalanceConfig.ComputeEnemyStats("MinijefeSalaLlave", 22)
+local MINIBOSS_NAME = MB_STATS.Profile.DisplayName
+local FIXED_LEVEL = MB_STATS.Level
+local MAX_HP = MB_STATS.MaxHP
+local BASE_DMG = MB_STATS.Damage
+local WALK_SPEED = MB_STATS.Profile.WalkSpeed
+local INTRO_DURATION = 1.2
 local LEASH_RADIUS = 58
 local TARGET_HEIGHT = 11.8 -- 3.40 m (~11.8 studs: imponente frente al jugador, menor que Iwia)
-local XP_REWARD = 300
-local COIN_REWARD = 350
+local XP_REWARD = MB_STATS.XP
+local COIN_REWARD = MB_STATS.Coins
 
+type MiniBossState = "Idle" | "Intro" | "Combat" | "Dead"
 type AttackKind = "None" | "ClawFlurry" | "CrimsonDarts" | "AbyssWhip"
 
 type JointEntry = {
@@ -41,12 +48,16 @@ type MiniBossRig = {
 	Model: Model,
 	Root: BasePart,
 	Humanoid: Humanoid,
+	OverheadBar: BillboardGui?,
+	ArenaZone: BasePart,
+	Chamber: Instance,
 	Joints: { [string]: JointEntry },
 	TailTip: BasePart?,
 	ClawParts: { BasePart },
 	HomeCF: CFrame,
 	FloorY: number,
-	Engaged: boolean,
+	State: MiniBossState,
+	IntroStart: number,
 	Dead: boolean,
 	Attack: AttackKind,
 	AttackStart: number,
@@ -83,16 +94,63 @@ local function lerpJoint(j: JointEntry?, target: CFrame, alpha: number)
 	end
 end
 
-local function findNearestPlayer(origin: Vector3, maxDist: number): (Player?, BasePart?, number)
+local function isPointInZone(pos: Vector3, zone: BasePart): boolean
+	local localPos = zone.CFrame:PointToObjectSpace(pos)
+	local half = zone.Size * 0.5
+	return math.abs(localPos.X) <= half.X
+		and math.abs(localPos.Y) <= half.Y
+		and math.abs(localPos.Z) <= half.Z
+end
+
+local function isMiniBossDoorAccessible(chamber: Instance, playerPos: Vector3, zone: BasePart): boolean
+	if chamber:GetAttribute("MiniBossDoorOpened") == true then
+		return true
+	end
+	local gate = chamber:FindFirstChild("MiniBoss_LockedGate", true)
+	if gate and gate:IsA("BasePart") and not gate.CanCollide then
+		return true
+	end
+	-- Si el jugador logró cruzar físicamente dentro de la zona interior (bien adentro de la cámara), también cuenta
+	return isPointInZone(playerPos, zone)
+end
+
+local function ensureMiniBossArenaZone(chamber: Instance, room: BasePart?, spawnPos: Vector3, floorY: number): BasePart
+	local existing = chamber:FindFirstChild("BossArenaZone")
+	if existing and existing:IsA("BasePart") then
+		existing:Destroy()
+	end
+	local zone = Instance.new("Part")
+	zone.Name = "BossArenaZone"
+	zone.Anchored = true
+	zone.CanCollide = false
+	zone.CanQuery = false
+	zone.CanTouch = false
+	zone.Transparency = 1
+	zone.CastShadow = false
+	if room then
+		-- Estrictamente dentro de la cámara circular (empieza desde Z=156.5 hacia el fondo Z=211, nunca alcanza puerta Z=151 ni escaleras)
+		local szX = math.max(18, room.Size.X - 8)
+		local szZ = math.max(18, room.Size.Z - 11)
+		zone.Size = Vector3.new(szX, 26, szZ)
+		zone.CFrame = CFrame.new(room.Position.X, floorY + 13, room.Position.Z + 3.0)
+	else
+		zone.Size = Vector3.new(54, 26, 52)
+		zone.CFrame = CFrame.new(spawnPos.X, floorY + 13, 185.0)
+	end
+	zone.Parent = chamber
+	return zone
+end
+
+local function findPlayerInArenaZone(zone: BasePart, chamber: Instance): (Player?, BasePart?, number)
 	local bestP: Player? = nil
 	local bestR: BasePart? = nil
-	local bestD = maxDist
+	local bestD = math.huge
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local ch = plr.Character
 		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
 		local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if hum and r and hum.Health > 0 then
-			local d = (r.Position - origin).Magnitude
+		if hum and r and hum.Health > 0 and isPointInZone(r.Position, zone) and isMiniBossDoorAccessible(chamber, r.Position, zone) then
+			local d = (r.Position - zone.Position).Magnitude
 			if d < bestD then
 				bestD = d
 				bestP = plr
@@ -103,12 +161,25 @@ local function findNearestPlayer(origin: Vector3, maxDist: number): (Player?, Ba
 	return bestP, bestR, bestD
 end
 
-local function broadcastMiniBossHUD(payload: { [string]: any }, origin: Vector3)
+local function playRoarSound(host: BasePart, pitch: number, vol: number)
+	local s = Instance.new("Sound")
+	s.SoundId = "rbxassetid://9114221580"
+	s.PlaybackSpeed = pitch
+	s.Volume = vol
+	s.RollOffMaxDistance = 120
+	s.Parent = host
+	s:Play()
+	Debris:AddItem(s, 2.6)
+end
+
+local function broadcastMiniBossHUD(payload: { [string]: any }, zone: BasePart)
 	local ev = Remotes.Get("BossHUDUpdate")
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local ch = plr.Character
 		local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if r and (r.Position - origin).Magnitude <= LEASH_RADIUS + 20 then
+		if r and isPointInZone(r.Position, zone) then
+			ev:FireClient(plr, payload)
+		elseif payload.Visible == false and r and (r.Position - zone.Position).Magnitude <= LEASH_RADIUS + 40 then
 			ev:FireClient(plr, payload)
 		end
 	end
@@ -155,8 +226,6 @@ local function castCrimsonDarts(mb: MiniBossRig, targetRoot: BasePart)
 	local toTarget = (targetRoot.Position - startPos) * Vector3.new(1, 0, 1)
 	local baseDir = if toTarget.Magnitude > 0.1 then toTarget.Unit else mb.Root.CFrame.LookVector
 
-	Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "Telegraph", Position = startPos, Theme = "MiniBoss" })
-
 	for _, deg in ipairs({ -14, 0, 14 }) do
 		local dir = (CFrame.Angles(0, math.rad(deg), 0):VectorToWorldSpace(baseDir)).Unit
 		local dart = Instance.new("Part")
@@ -181,12 +250,17 @@ local function castCrimsonDarts(mb: MiniBossRig, targetRoot: BasePart)
 			local hit = false
 			while dart.Parent and (os.clock() - t0) < 2.2 and not hit do
 				local dt = RunService.Heartbeat:Wait()
-				dart.CFrame = dart.CFrame + dir * (66 * dt)
+				local prevPos = dart.Position
+				local nextPos = prevPos + dir * (62 * dt)
+				if not CombatService.HasLineOfSight(prevPos, nextPos, { mb.Model, dart }) then
+					break
+				end
+				dart.CFrame = dart.CFrame + dir * (62 * dt)
 				for _, plr in ipairs(Players:GetPlayers()) do
 					local ch = plr.Character
 					local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
 					if r and (r.Position - dart.Position).Magnitude <= 3.6 then
-						CombatService.ResolveIncomingEnemyHit(plr, mb.Model, 22)
+						CombatService.ResolveIncomingEnemyHit(plr, mb.Model, math.floor(BASE_DMG * 0.72 + 0.5), false)
 						Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "GroundWave", Position = dart.Position, Radius = 5, Theme = "MiniBoss" })
 						hit = true
 						break
@@ -199,12 +273,24 @@ local function castCrimsonDarts(mb: MiniBossRig, targetRoot: BasePart)
 end
 
 local function castAbyssWhip(mb: MiniBossRig)
-	-- Anticipación (0.65 s): arco rojo brillante en el suelo marcando 200° y radio 18 studs
+	-- FASE 1: Aviso / Windup obligatorio (0.68 s) — Diamante ROJO IMBLOQUEABLE + círculo/arco rojo llenándose en el suelo
 	local origin = Vector3.new(mb.Root.Position.X, mb.FloorY + 0.2, mb.Root.Position.Z)
 	local fwd = mb.Root.CFrame.LookVector * Vector3.new(1, 0, 1)
 	fwd = if fwd.Magnitude > 0.1 then fwd.Unit else Vector3.new(0, 0, -1)
 
-	Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "Telegraph", Position = mb.Root.Position + Vector3.new(0, 2, 0), Theme = "MiniBoss" })
+	Remotes.Get("EnemyVFX"):FireAllClients({
+		Kind = "Telegraph",
+		Position = mb.Root.Position + Vector3.new(0, 4.4, 0),
+		Theme = "MiniBoss",
+		AttackKind = "Heavy",
+		Duration = 0.68,
+	})
+	Remotes.Get("EnemyVFX"):FireAllClients({
+		Kind = "GroundTelegraph",
+		Position = origin + fwd * 4.5,
+		Radius = 18.0,
+		Duration = 0.68,
+	})
 
 	local arcParts: { Part } = {}
 	for i = -4, 4 do
@@ -221,19 +307,19 @@ local function castAbyssWhip(mb: MiniBossRig)
 		seg.CanCollide = false
 		seg.CanQuery = false
 		seg.Parent = Workspace
-		TweenService:Create(seg, TweenInfo.new(0.60), { Transparency = 0.12 }):Play()
+		TweenService:Create(seg, TweenInfo.new(0.64), { Transparency = 0.12 }):Play()
 		table.insert(arcParts, seg)
 	end
 
-	task.delay(0.65, function()
+	task.delay(0.68, function()
 		for _, p in ipairs(arcParts) do
 			if p.Parent then p:Destroy() end
 		end
-		if not activeMiniBoss or activeMiniBoss.Dead then return end
+		if not activeMiniBoss or activeMiniBoss.Dead or activeMiniBoss.State ~= "Combat" then return end
 		local stun = activeMiniBoss.Model:GetAttribute("StunUntil")
 		if type(stun) == "number" and os.clock() < stun then return end
 
-		-- Estela carmesí gruesa en Tail_3 + Arco de Corte 3D + onda de polvo/chispas rojas en el suelo
+		-- FASE 2: Activa — Estela carmesí gruesa en Tail_3 + Arco de Corte 3D + onda de polvo/chispas + daño IMBLOQUEABLE (requiere Dash)
 		if mb.TailTip then
 			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SwingTrail", Part = mb.TailTip, Theme = "MiniBoss", Duration = 0.45 })
 		end
@@ -243,15 +329,15 @@ local function castAbyssWhip(mb: MiniBossRig)
 		for _, plr in ipairs(Players:GetPlayers()) do
 			local ch = plr.Character
 			local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-			if r then
-				-- Si el jugador saltó alto (> 3.5 studs sobre el suelo) esquiva el latigazo rasante
+			if r and isPointInZone(r.Position, mb.ArenaZone) then
+				-- Si el jugador saltó alto (> 6.5 studs sobre el suelo) o hizo Dash con i-frames esquiva el latigazo
 				local heightAbove = r.Position.Y - mb.FloorY
 				local delta = (r.Position - origin) * Vector3.new(1, 0, 1)
 				local dist = delta.Magnitude
 				if dist <= 18.5 and heightAbove < 6.5 then
 					local dot = if dist > 0.1 then delta.Unit:Dot(fwd) else 1
 					if dot >= math.cos(math.rad(100)) then -- 200° de barrido
-						CombatService.ResolveIncomingEnemyHit(plr, mb.Model, 36)
+						CombatService.ResolveIncomingEnemyHit(plr, mb.Model, math.floor(BASE_DMG * 1.15 + 0.5), true)
 						local pushDir = if dist > 0.1 then delta.Unit else fwd
 						r.AssemblyLinearVelocity = pushDir * 62 + Vector3.new(0, 16, 0)
 					end
@@ -273,15 +359,23 @@ local function spawnMiniBoss()
 	local old = chamber:FindFirstChild("LaTunda_MiniBoss") or chamber:FindFirstChild("CrimsonMiniBoss")
 	if old then old:Destroy() end
 
-	local sp = chamber:FindFirstChild("MiniBossSpawn", true) :: BasePart?
 	local room = chamber:FindFirstChild("L4_MiniBoss_Chamber", true) :: BasePart?
 	local floorY = if room then (room.Position.Y + room.Size.Y * 0.5) else 207.5
-	local spawnPos = if sp then Vector3.new(sp.Position.X, floorY, sp.Position.Z) else Vector3.new(3000, floorY, 165.2)
+	-- Posición en el FONDO OPUESTO de la sala circular (detrás del anillo dorado central en Z=182.1), mirando hacia la entrada (Z=151.2)
+	local backZ = if room then (room.Position.Z + room.Size.Z * 0.32) else 202.0
+	local spawnPos = Vector3.new(if room then room.Position.X else 3000.0, floorY, backZ)
+	local entrancePos = Vector3.new(spawnPos.X, floorY, if room then (room.Position.Z - room.Size.Z * 0.45) else 152.0)
+	local arenaZone = ensureMiniBossArenaZone(chamber, room, spawnPos, floorY)
 
 	local mb = Instance.new("Model")
 	mb.Name = "LaTunda_MiniBoss"
 	mb:SetAttribute("IsEnemy", true)
 	mb:SetAttribute("IsMiniBoss", true)
+	mb:SetAttribute("Invulnerable", true) -- Dormida/Idle hasta que el jugador entre a BossArenaZone
+	mb:SetAttribute("EnemyProfile", "MinijefeSalaLlave")
+	mb:SetAttribute("EnemyLevel", FIXED_LEVEL)
+	mb:SetAttribute("EnemyRank", "MiniBoss")
+	mb:SetAttribute("StunImmuneBasic", true)
 	mb:SetAttribute("CoinReward", COIN_REWARD)
 	mb.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 
@@ -392,21 +486,39 @@ local function spawnMiniBoss()
 	hum.BreakJointsOnDeath = false
 	hum.Parent = mb
 
+	local overheadBar = OverheadHealthBar.Attach(mb, {
+		Adornee = hd or root,
+		Humanoid = hum,
+		DisplayName = MINIBOSS_NAME,
+		Level = FIXED_LEVEL,
+		Rank = "MiniBoss",
+		StudsOffsetY = if hd then 3.2 else 8.4,
+	})
+	-- Ocultar barra sobre cabeza mientras está en Idle (antes de que el jugador cruce a BossArenaZone)
+	if overheadBar then
+		overheadBar.Enabled = false
+	end
+
+	root.Anchored = true
 	mb.Parent = chamber
-	task.defer(function()
-		if root.Parent then root:SetNetworkOwner(nil) end
-	end)
+	-- Girar todo el rig ensamblado hacia la entrada de la sala circular (Z=152)
+	local facingCF = CFrame.lookAt(root.Position, Vector3.new(entrancePos.X, root.Position.Y, entrancePos.Z))
+	mb:PivotTo(facingCF)
 
 	local rig: MiniBossRig = {
 		Model = mb,
 		Root = root,
 		Humanoid = hum,
+		OverheadBar = overheadBar,
+		ArenaZone = arenaZone,
+		Chamber = chamber,
 		Joints = joints,
 		TailTip = t3 or t2 or t1,
 		ClawParts = clawParts,
-		HomeCF = root.CFrame,
+		HomeCF = facingCF,
 		FloorY = floorY,
-		Engaged = false,
+		State = "Idle",
+		IntroStart = 0,
 		Dead = false,
 		Attack = "None",
 		AttackStart = 0,
@@ -415,46 +527,28 @@ local function spawnMiniBoss()
 	}
 
 	hum.HealthChanged:Connect(function(hp)
-		if rig.Dead then return end
-		if rig.Engaged then
+		if rig.Dead or rig.State == "Idle" then return end
+		if rig.State == "Combat" or rig.State == "Intro" then
 			broadcastMiniBossHUD({
 				Visible = true,
 				Name = MINIBOSS_NAME,
 				Health = math.max(0, math.floor(hp)),
 				MaxHealth = MAX_HP,
 				Phase = 1,
-			}, rig.HomeCF.Position)
+			}, rig.ArenaZone)
 		end
 
 		if hp <= 0 then
 			rig.Dead = true
+			rig.State = "Dead"
 			rig.Root.Anchored = true
+			if rig.OverheadBar then
+				rig.OverheadBar.Enabled = false
+			end
 			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "DeathAshes", Position = rig.Root.Position + Vector3.new(0, 3, 0), Theme = "MiniBoss" })
 
-			for _, plr in ipairs(Players:GetPlayers()) do
-				local ch = plr.Character
-				local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if r and (r.Position - rig.HomeCF.Position).Magnitude <= LEASH_RADIUS then
-					GameLoop.AddCoins(plr, COIN_REWARD)
-					ProgressionService.AddXP(plr, XP_REWARD)
-					local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
-					local getFn = api and api:FindFirstChild("GetData")
-					local saveFn = api and api:FindFirstChild("ForceSave")
-					if getFn and getFn:IsA("BindableFunction") then
-						local data = getFn:Invoke(plr)
-						if type(data) == "table" and type(data.Materials) == "table" then
-							data.Materials.NucleoTunda = (tonumber(data.Materials.NucleoTunda) or 0) + 1
-						end
-					end
-					if saveFn and saveFn:IsA("BindableFunction") then
-						task.spawn(function() saveFn:Invoke(plr) end)
-					end
-					Remotes.Get("VendorNotify"):FireClient(plr, {
-						Text = "¡La Tunda derrotada! +1 Núcleo de La Tunda | +" .. tostring(XP_REWARD) .. " XP",
-						Success = true,
-					})
-				end
-			end
+			-- Recompensas centralizadas (Monedas + XP + 1 Constelación garantizada + 40% extra + materiales)
+			EnemyRewardService.DistributeDeathRewards(rig.Model, "MinijefeSalaLlave", FIXED_LEVEL, MAX_HP, nil)
 
 			broadcastMiniBossHUD({
 				Visible = true,
@@ -463,18 +557,37 @@ local function spawnMiniBoss()
 				MaxHealth = MAX_HP,
 				Phase = 1,
 				Defeated = true,
-			}, rig.HomeCF.Position)
+			}, rig.ArenaZone)
 
 			task.delay(3.0, function()
-				broadcastMiniBossHUD({ Visible = false }, rig.HomeCF.Position)
+				broadcastMiniBossHUD({ Visible = false }, rig.ArenaZone)
 				if rig.Model.Parent then rig.Model:Destroy() end
 				activeMiniBoss = nil
+			end)
+
+			-- Respawn largo de Minijefe (120–180s) siempre en Nivel 22 fijo
+			local respawnSec = math.random(MB_STATS.Profile.RespawnMin, MB_STATS.Profile.RespawnMax)
+			task.delay(respawnSec, function()
+				spawnMiniBoss()
 			end)
 		end
 	end)
 
 	activeMiniBoss = rig
-	print("[MiniBossService] LA DONCELLA CARMESÍ activa en Cámara de la Linterna (1,300 HP).")
+	print(string.format("[MiniBossService] %s en espera Idle dentro de BossArenaZone (Nvl %d fijo | %d HP | DMG %d).", MINIBOSS_NAME, FIXED_LEVEL, MAX_HP, BASE_DMG))
+end
+
+local function resetMiniBossToIdle(mb: MiniBossRig)
+	mb.State = "Idle"
+	mb.Attack = "None"
+	mb.Humanoid.Health = MAX_HP
+	mb.Model:SetAttribute("Invulnerable", true)
+	mb.Root.Anchored = true
+	mb.Model:PivotTo(mb.HomeCF)
+	if mb.OverheadBar then
+		mb.OverheadBar.Enabled = false
+	end
+	broadcastMiniBossHUD({ Visible = false }, mb.ArenaZone)
 end
 
 local function stepMiniBoss(dt: number)
@@ -487,29 +600,72 @@ local function stepMiniBoss(dt: number)
 	local alpha = math.clamp(dt * 11, 0.08, 0.4)
 	local j = mb.Joints
 
-	local plr, pRoot, dist = findNearestPlayer(mb.HomeCF.Position, LEASH_RADIUS)
-	if not plr or not pRoot then
-		if mb.Engaged then
-			mb.Engaged = false
-			mb.Humanoid.Health = MAX_HP
-			broadcastMiniBossHUD({ Visible = false }, mb.HomeCF.Position)
-		end
-		return
-	end
+	-- ESTADO IDLE: Dormida/observando sin barra de vida ni ataques hasta que el jugador entre físicamente a BossArenaZone
+	if mb.State == "Idle" then
+		local sway = math.sin(now * 2.1)
+		lerpJoint(j.LowerTorso, CFrame.identity, alpha)
+		lerpJoint(j.UpperTorso, CFrame.Angles(math.rad(6) + sway * 0.04, 0, 0), alpha)
+		lerpJoint(j.LeftUpperArm, CFrame.Angles(math.rad(14), 0, math.rad(-10)), alpha)
+		lerpJoint(j.RightUpperArm, CFrame.Angles(math.rad(14), 0, math.rad(10)), alpha)
+		lerpJoint(j.MidArm_L, CFrame.Angles(math.rad(22) + sway * 0.08, 0, 0), alpha)
+		lerpJoint(j.MidArm_R, CFrame.Angles(math.rad(22) - sway * 0.08, 0, 0), alpha)
+		lerpJoint(j.Tail_1, CFrame.Angles(0, sway * 0.22, 0), alpha)
+		lerpJoint(j.Tail_2, CFrame.Angles(0, math.sin(now * 2.1 - 0.7) * 0.28, 0), alpha)
+		lerpJoint(j.Tail_3, CFrame.Angles(0, math.sin(now * 2.1 - 1.4) * 0.35, 0), alpha)
 
-	if not mb.Engaged then
-		if dist <= AGGRO_RADIUS then
-			mb.Engaged = true
+		local plr, pRoot = findPlayerInArenaZone(mb.ArenaZone, mb.Chamber)
+		if plr and pRoot then
+			mb.State = "Intro"
+			mb.IntroStart = now
+			local flatLook = Vector3.new(pRoot.Position.X, mb.Root.Position.Y, pRoot.Position.Z)
+			mb.Root.CFrame = CFrame.lookAt(mb.Root.Position, flatLook)
+			if mb.OverheadBar then
+				mb.OverheadBar.Enabled = true
+			end
+			playRoarSound(mb.Root, 1.15, 1.35)
+			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "GroundWave", Position = mb.Root.Position - Vector3.new(0, 4.0, 0), Radius = 14, Theme = "MiniBoss" })
 			broadcastMiniBossHUD({
 				Visible = true,
 				Name = MINIBOSS_NAME,
 				Health = math.floor(mb.Humanoid.Health),
 				MaxHealth = MAX_HP,
 				Phase = 1,
-			}, mb.HomeCF.Position)
-		else
-			return
+			}, mb.ArenaZone)
 		end
+		return
+	end
+
+	-- ESTADO INTRO: Animación/rugido de entrada obligatorio de 1.3s antes de comenzar a pelear
+	if mb.State == "Intro" then
+		local t = math.clamp((now - mb.IntroStart) / INTRO_DURATION, 0, 1)
+		local roarPulse = math.sin(t * math.pi)
+		lerpJoint(j.UpperTorso, CFrame.Angles(math.rad(-22 * roarPulse), 0, 0), 0.25)
+		lerpJoint(j.LeftUpperArm, CFrame.Angles(math.rad(130 * roarPulse), 0, math.rad(-35 * roarPulse)), 0.25)
+		lerpJoint(j.RightUpperArm, CFrame.Angles(math.rad(130 * roarPulse), 0, math.rad(35 * roarPulse)), 0.25)
+		lerpJoint(j.MidArm_L, CFrame.Angles(math.rad(95 * roarPulse), 0, math.rad(-25 * roarPulse)), 0.25)
+		lerpJoint(j.MidArm_R, CFrame.Angles(math.rad(95 * roarPulse), 0, math.rad(25 * roarPulse)), 0.25)
+		lerpJoint(j.Tail_1, CFrame.Angles(math.rad(-20 * roarPulse), math.sin(now * 14) * 0.4, 0), 0.3)
+
+		if t >= 1 then
+			mb.State = "Combat"
+			mb.Model:SetAttribute("Invulnerable", false)
+			mb.Root.Anchored = false
+			pcall(function() mb.Root:SetNetworkOwner(nil) end)
+			mb.NextAttackTime = now + 0.65
+		end
+		return
+	end
+
+	-- ESTADO COMBAT: Solo persigue/ataca jugadores que estén dentro de BossArenaZone
+	if mb.Root.Anchored then
+		mb.Root.Anchored = false
+	end
+	mb.Humanoid.WalkSpeed = WALK_SPEED
+
+	local plr, pRoot = findPlayerInArenaZone(mb.ArenaZone, mb.Chamber)
+	if not plr or not pRoot then
+		resetMiniBossToIdle(mb)
+		return
 	end
 
 	local stunUntil = mb.Model:GetAttribute("StunUntil")
@@ -524,7 +680,8 @@ local function stepMiniBoss(dt: number)
 	end
 
 	if mb.Attack == "None" then
-		if distToPlayer > 10.5 then
+		-- Parada en 9.0 studs (estrictamente menor que AttackRange = 11.5 studs)
+		if distToPlayer > 9.0 then
 			mb.Humanoid:MoveTo(pRoot.Position)
 		else
 			mb.Humanoid:MoveTo(mb.Root.Position)
@@ -537,41 +694,80 @@ local function stepMiniBoss(dt: number)
 			if distToPlayer <= 12.0 then
 				if math.random() < 0.58 then
 					mb.Attack = "ClawFlurry"
-					mb.AttackDuration = 1.15
-					-- Combo rápido de 3 zarpazos alternando los 4 brazos
+					mb.AttackDuration = 1.45
+					-- FASE 1: Windup obligatorio (0.48s) con Diamante Amarillo/Blanco Parryable protegido por pcall
+					pcall(function()
+						Remotes.Get("EnemyVFX"):FireAllClients({
+							Kind = "Telegraph",
+							Position = mb.Root.Position + Vector3.new(0, 4.4, 0),
+							Theme = "MiniBoss",
+							AttackKind = "Parryable",
+							Duration = 0.48,
+						})
+					end)
+					-- FASE 2: 3 zarpazos alternando los 4 brazos tras el windup
 					for hitIdx = 1, 3 do
-						task.delay(0.24 * hitIdx, function()
-							if not activeMiniBoss or activeMiniBoss.Dead then return end
+						task.delay(0.48 + 0.24 * (hitIdx - 1), function()
+							if not activeMiniBoss or activeMiniBoss.Dead or activeMiniBoss.State ~= "Combat" then return end
 							local st = activeMiniBoss.Model:GetAttribute("StunUntil")
-							if type(st) == "number" and os.clock() < st then return end
+							if type(st) == "number" and os.clock() < st then
+								warn("[CombatDiag] ClawFlurry de La Tunda cancelado — Aturdida")
+								return
+							end
 							local claw = mb.ClawParts[((hitIdx - 1) % math.max(1, #mb.ClawParts)) + 1]
 							if claw then
-								Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SwingTrail", Part = claw, Theme = "MiniBoss", Duration = 0.25 })
+								pcall(function()
+									Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SwingTrail", Part = claw, Theme = "MiniBoss", Duration = 0.25 })
+								end)
 							end
-							if pRoot.Parent and (pRoot.Position - mb.Root.Position).Magnitude <= 12.5 then
-								CombatService.ResolveIncomingEnemyHit(plr, mb.Model, 19)
+							pcall(function()
+								Remotes.Get("EnemyVFX"):FireAllClients({
+									Kind = "SlashArc",
+									CFrame = mb.Root.CFrame,
+									Style = if hitIdx % 2 == 1 then "HorizontalRL" else "HorizontalLR",
+									Theme = "MiniBoss",
+									Scale = 1.25,
+								})
+							end)
+							if pRoot.Parent and isPointInZone(pRoot.Position, mb.ArenaZone) then
+								local curD = (pRoot.Position - mb.Root.Position).Magnitude
+								if curD <= 12.5 then
+									CombatService.ResolveIncomingEnemyHit(plr, mb.Model, math.floor(BASE_DMG * 0.68 + 0.5), false)
+								elseif hitIdx == 1 then
+									warn(string.format("[CombatDiag] ClawFlurry de La Tunda cancelado — Fuera de rango (%.1f > 12.5)", curD))
+								end
 							end
 						end)
 					end
 				else
 					mb.Attack = "AbyssWhip"
-					mb.AttackDuration = 1.35
-					castAbyssWhip(mb)
+					mb.AttackDuration = 1.50
+					pcall(castAbyssWhip, mb)
 				end
-			elseif distToPlayer <= 19.0 then
+			elseif distToPlayer <= 19.5 then
 				mb.Attack = "AbyssWhip"
-				mb.AttackDuration = 1.35
-				castAbyssWhip(mb)
+				mb.AttackDuration = 1.50
+				pcall(castAbyssWhip, mb)
 			else
 				mb.Attack = "CrimsonDarts"
-				mb.AttackDuration = 0.95
-				task.delay(0.32, function()
-					if activeMiniBoss and not activeMiniBoss.Dead and pRoot.Parent then
-						castCrimsonDarts(mb, pRoot)
+				mb.AttackDuration = 1.15
+				pcall(function()
+					Remotes.Get("EnemyVFX"):FireAllClients({
+						Kind = "Telegraph",
+						Position = mb.Root.Position + Vector3.new(0, 4.4, 0),
+						Theme = "MiniBoss",
+						AttackKind = "Parryable",
+						Duration = 0.50,
+					})
+				end)
+				task.delay(0.50, function()
+					if activeMiniBoss and not activeMiniBoss.Dead and activeMiniBoss.State == "Combat" and pRoot.Parent then
+						pcall(castCrimsonDarts, mb, pRoot)
 					end
 				end)
 			end
-			mb.NextAttackTime = now + mb.AttackDuration + 1.10
+			-- FASE 3: Recuperación clara
+			mb.NextAttackTime = now + mb.AttackDuration + 0.85
 		end
 	end
 

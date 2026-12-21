@@ -19,7 +19,7 @@ local MAX_RETRIES = 3
 local AUTOSAVE_INTERVAL = 120
 
 local DEFAULT_DATA: { [string]: any } = {
-	SchemaVersion = 2,
+	SchemaVersion = 3,
 	Coins = 100,
 	Kills = 0,
 	Level = 1,
@@ -40,11 +40,18 @@ local DEFAULT_DATA: { [string]: any } = {
 	EquippedArmor = "PeregrinoParamo",
 	OwnedWeapons = { "EstoqueColonial" },
 	OwnedArmors = { "PeregrinoParamo" },
+	WeaponLevels = {
+		EstoqueColonial = { Tier = 1, Sub = 0 },
+	},
+	ArmorLevels = {
+		PeregrinoParamo = { Tier = 1, Sub = 0 },
+	},
 	Materials = {
-		NucleoIwia = 0,
-		NucleoTunda = 0,
-		EsenciaAyaHuma = 0,
-		VeloDama = 0,
+		Plata = 0,
+		Constelacion = 0,
+	},
+	KeyItems = {
+		LlaveBasilica = false,
 	},
 	Potions = {
 		minor_heal = 0,
@@ -52,9 +59,16 @@ local DEFAULT_DATA: { [string]: any } = {
 	},
 	CompletedQuests = {},
 	Quests = {},
+	QuestProgress = {},
+	ActiveContract = {
+		Id = "",
+		Progress = 0,
+		Ready = false,
+	},
 	WeaponDamageMult = 1.0,
 	ShieldMaxHPBonus = 0,
 	HasLanternKey = false,
+	UnlockedTundaChamber = false,
 	DefeatedArchonBoss = false,
 	LastSavedAt = 0,
 }
@@ -128,6 +142,75 @@ local function reconcileData(saved: any, template: { [string]: any }): { [string
 	end
 	ensureOwned(result.OwnedWeapons, "EstoqueColonial")
 	ensureOwned(result.OwnedArmors, "PeregrinoParamo")
+	if type(result.WeaponLevels) ~= "table" then
+		result.WeaponLevels = {}
+	end
+	for _, wId in ipairs(result.OwnedWeapons) do
+		local idStr = tostring(wId)
+		local wl = result.WeaponLevels[idStr]
+		if type(wl) ~= "table" then
+			result.WeaponLevels[idStr] = { Tier = 1, Sub = 0 }
+		else
+			local t = math.clamp(math.floor(tonumber(wl.Tier) or 1), 1, 5)
+			local s = if t >= 5 then 0 else math.clamp(math.floor(tonumber(wl.Sub) or 0), 0, 5)
+			result.WeaponLevels[idStr] = { Tier = t, Sub = s }
+		end
+	end
+
+	if type(result.ArmorLevels) ~= "table" then
+		result.ArmorLevels = {}
+	end
+	for _, aId in ipairs(result.OwnedArmors) do
+		local idStr = tostring(aId)
+		local al = result.ArmorLevels[idStr]
+		if type(al) ~= "table" then
+			result.ArmorLevels[idStr] = { Tier = 1, Sub = 0 }
+		else
+			local t = math.clamp(math.floor(tonumber(al.Tier) or 1), 1, 5)
+			local s = if t >= 5 then 0 else math.clamp(math.floor(tonumber(al.Sub) or 0), 0, 5)
+			result.ArmorLevels[idStr] = { Tier = t, Sub = s }
+		end
+	end
+
+	-- Migración limpia de materiales viejos (EsenciaAyaHuma + VeloBellaAurora + VeloDama -> Plata unificada)
+	if type(result.Materials) ~= "table" then
+		result.Materials = { Plata = 0, Constelacion = 0 }
+	end
+	local legacySilver = math.max(0, math.floor(tonumber(result.Materials.EsenciaAyaHuma) or 0))
+		+ math.max(0, math.floor(tonumber(result.Materials.VeloBellaAurora) or 0))
+		+ math.max(0, math.floor(tonumber(result.Materials.VeloDama) or 0))
+	local curPlata = math.max(0, math.floor(tonumber(result.Materials.Plata) or 0))
+	if legacySilver > 0 then
+		result.Materials.Plata = curPlata + legacySilver
+		result.Materials.EsenciaAyaHuma = 0
+		result.Materials.VeloBellaAurora = 0
+		result.Materials.VeloDama = 0
+	else
+		result.Materials.Plata = curPlata
+	end
+	result.Materials.Constelacion = math.max(0, math.floor(tonumber(result.Materials.Constelacion) or 0))
+	result.SchemaVersion = 3
+
+	-- Garantizar Llave de la Basílica si ya completó MissingStone en sesiones previas
+	if type(result.KeyItems) ~= "table" then
+		result.KeyItems = { LlaveBasilica = false }
+	end
+	local completedMissingStone = false
+	if type(result.Quests) == "table" and result.Quests.MissingStone == "Completed" then
+		completedMissingStone = true
+	end
+	if type(result.CompletedQuests) == "table" then
+		for _, qId in ipairs(result.CompletedQuests) do
+			if qId == "MissingStone" then
+				completedMissingStone = true
+				break
+			end
+		end
+	end
+	if completedMissingStone or result.HasLanternKey == true or result.KeyItems.LlaveBasilica == true then
+		result.HasLanternKey = true
+		result.KeyItems.LlaveBasilica = true
+	end
 	if type(result.EquippedWeapon) ~= "string" or result.EquippedWeapon == "" then
 		result.EquippedWeapon = "EstoqueColonial"
 	end
@@ -212,6 +295,8 @@ local function syncLeaderstatsAndClient(player: Player)
 	player:SetAttribute("WeaponDamageMult", tonumber(data.WeaponDamageMult) or 1.0)
 	player:SetAttribute("ShieldMaxHPBonus", math.floor(tonumber(data.ShieldMaxHPBonus) or 0))
 	player:SetAttribute("HasLanternKey", data.HasLanternKey == true)
+	player:SetAttribute("HasBasilicaKey", data.HasLanternKey == true or (type(data.KeyItems) == "table" and data.KeyItems.LlaveBasilica == true))
+	player:SetAttribute("UnlockedTundaChamber", data.UnlockedTundaChamber == true)
 	player:SetAttribute("DefeatedArchonBoss", data.DefeatedArchonBoss == true)
 
 	local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
@@ -225,7 +310,11 @@ local function syncLeaderstatsAndClient(player: Player)
 			EquippedArmor = data.EquippedArmor,
 			OwnedWeapons = data.OwnedWeapons,
 			OwnedArmors = data.OwnedArmors,
+			WeaponLevels = data.WeaponLevels,
+			ArmorLevels = data.ArmorLevels,
 			Materials = data.Materials,
+			KeyItems = data.KeyItems,
+			HasLanternKey = data.HasLanternKey == true,
 			Potions = data.Potions,
 			CompletedQuests = data.CompletedQuests,
 		})
@@ -261,6 +350,7 @@ local function savePlayerData(player: Player): boolean
 
 	-- Sincronizar atributos en vivo hacia SessionData antes de escribir
 	data.HasLanternKey = player:GetAttribute("HasLanternKey") == true
+	data.UnlockedTundaChamber = player:GetAttribute("UnlockedTundaChamber") == true
 	data.DefeatedArchonBoss = player:GetAttribute("DefeatedArchonBoss") == true
 	local wMult = player:GetAttribute("WeaponDamageMult")
 	if type(wMult) == "number" and wMult >= 1.0 then

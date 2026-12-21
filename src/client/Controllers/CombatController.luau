@@ -18,6 +18,11 @@ end
 
 function CombatController.CastSkill(key: "Q" | "E" | "R")
 	local plr = Players.LocalPlayer
+	-- No ejecutar ni reproducir ningún sonido si la habilidad está en Nivel 0 (no comprada)
+	local skillLvl = tonumber(plr:GetAttribute("SkillLevel_" .. key)) or 0
+	if skillLvl <= 0 then
+		return
+	end
 	local stam = tonumber(plr:GetAttribute("Stamina")) or 100
 	if stam < 20 then
 		return

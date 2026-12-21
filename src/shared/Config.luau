@@ -59,12 +59,14 @@ Config.Demon = {
 	-- Límite Sur de la Zona 2 (Gran Plaza de la Basílica). Más allá de Z = 74 comienza la Zona 1 (Paseo Comercial Seguro).
 	CombatZoneMaxZ = 74.0,
 
-	-- 4 puntos de patrulla despejados en la Zona 2 (2 a los costados de la fuente y 2 frente a la escalinata)
+	-- 6 puntos de patrulla bien distribuidos en la Plaza Principal (alrededor de la fuente y frente a las gradas)
 	SpawnPoints = {
-		Vector3.new(-26, 0, 4),
-		Vector3.new(26, 0, 4),
-		Vector3.new(-18, 0, -34),
-		Vector3.new(18, 0, -34),
+		Vector3.new(-30, 0, 12),
+		Vector3.new(30, 0, 12),
+		Vector3.new(-26, 0, -16),
+		Vector3.new(26, 0, -16),
+		Vector3.new(-16, 0, -38),
+		Vector3.new(16, 0, -38),
 	},
 }
 

@@ -4,16 +4,46 @@
 
 local Debris = game:GetService("Debris")
 local PathfindingService = game:GetService("PathfindingService")
+local PhysicsService = game:GetService("PhysicsService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
+
+-- Grupos de colisión Anti-Caída: EnemyNPC choca con FloorGuard; jugadores ("Default") atraviesan FloorGuard libremente
+local ENEMY_COLLISION_GROUP = "EnemyNPC"
+local FLOOR_GUARD_GROUP = "FloorGuard"
+pcall(function()
+	PhysicsService:RegisterCollisionGroup(ENEMY_COLLISION_GROUP)
+end)
+pcall(function()
+	PhysicsService:RegisterCollisionGroup(FLOOR_GUARD_GROUP)
+end)
+pcall(function()
+	PhysicsService:CollisionGroupSetCollidable(ENEMY_COLLISION_GROUP, FLOOR_GUARD_GROUP, true)
+	PhysicsService:CollisionGroupSetCollidable("Default", FLOOR_GUARD_GROUP, false)
+end)
+
+local function applyEnemyCollisionGroup(model: Instance)
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			desc.CollisionGroup = ENEMY_COLLISION_GROUP
+		end
+	end
+	if model:IsA("BasePart") then
+		model.CollisionGroup = ENEMY_COLLISION_GROUP
+	end
+end
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
+local OverheadHealthBar = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("OverheadHealthBar"))
 local CombatService = require(script.Parent:WaitForChild("CombatService"))
 local DemonAnimator = require(script.Parent:WaitForChild("DemonAnimator"))
 local GameLoop = require(script.Parent:WaitForChild("GameLoop"))
 local ProgressionService = require(script.Parent:WaitForChild("Services"):WaitForChild("ProgressionService"))
+local EnemyRewardService = require(script.Parent:WaitForChild("Services"):WaitForChild("EnemyRewardService"))
 
 local EnemyService = {}
 local lastAttackerByEnemy: { [Model]: Player } = {}
@@ -345,29 +375,85 @@ local function findDemonTemplate(preferredName: string?): Instance?
 		or enemies:FindFirstChild("01_Demon_Penitent")
 end
 
+-- Exclusión estricta de Cámaras de Jefes (PROHIBIDO spawnear o acercar enemigos normales a la Sala de la Llave o Arena del Jefe)
+local function isInsideBossChamber(pos: Vector3): boolean
+	local bas = Workspace:FindFirstChild("BasilicaInteriorChamber")
+	if bas then
+		local mbRoom = bas:FindFirstChild("L4_MiniBoss_Chamber", true) :: BasePart?
+		local mbCenter = if mbRoom then mbRoom.Position else Vector3.new(3000, 206.4, 182.1)
+		-- Excluir únicamente el recinto de la Cámara del Minijefe (Z >= 148, Y >= 201), permitiendo libremente el Puente L3 (Y ~ 193, Z <= 115)
+		if math.abs(pos.X - mbCenter.X) <= 42 and pos.Z >= (mbCenter.Z - 34) and pos.Y >= (mbCenter.Y - 5) then
+			return true
+		end
+	end
+
+	local cat = Workspace:FindFirstChild("CatacombsChamber")
+	if cat then
+		local throne = cat:FindFirstChild("BossArena_Throne", true)
+		local bossSp = cat:FindFirstChild("BossSpawnPoint", true) :: BasePart?
+		local bossPos: Vector3? = nil
+		if bossSp then
+			bossPos = bossSp.Position
+		elseif throne and throne:IsA("BasePart") then
+			bossPos = throne.Position
+		elseif throne and throne:IsA("Model") then
+			bossPos = throne:GetBoundingBox().Position
+		end
+		if bossPos and (pos - bossPos).Magnitude <= 92 then
+			return true
+		end
+	end
+	return false
+end
+
+type BuildEnemyOpts = {
+	ProfileKey: CombatBalanceConfig.EnemyProfileKey?,
+	Level: number?,
+	DisplayName: string?,
+	MaxHealth: number?,
+	CoinReward: number?,
+	SkipGroundRaycast: boolean?,
+	TemplateName: string?,
+}
+
 local function buildDemonFromTemplate(
 	spawnPos: Vector3,
 	container: Folder,
-	opts: { DisplayName: string?, MaxHealth: number?, CoinReward: number?, SkipGroundRaycast: boolean?, TemplateName: string? }?
+	opts: BuildEnemyOpts?
 ): Model
 	local groundY = if (opts and opts.SkipGroundRaycast) then spawnPos.Y else raycastGroundY(spawnPos.X, spawnPos.Z, spawnPos.Y)
 	local groundedPos = Vector3.new(spawnPos.X, groundY, spawnPos.Z)
 
-	local displayName = (opts and opts.DisplayName) or Config.Demon.DisplayName
-	local maxHP = (opts and opts.MaxHealth) or Config.Demon.MaxHealth
-	local coinReward = (opts and opts.CoinReward) or Config.Demon.CoinReward
+	local profileKey: CombatBalanceConfig.EnemyProfileKey = (opts and opts.ProfileKey) or "AyaHuma"
+	local level = math.max(1, math.floor((opts and opts.Level) or math.random(1, 8)))
+	local computed = CombatBalanceConfig.ComputeEnemyStats(profileKey, level)
 
-	local template = findDemonTemplate(opts and opts.TemplateName or nil)
+	local displayName = (opts and opts.DisplayName) or computed.Profile.DisplayName
+	local maxHP = (opts and opts.MaxHealth) or computed.MaxHP
+	local coinReward = (opts and opts.CoinReward) or computed.Coins
+	local preferredTemplate = (opts and opts.TemplateName) or (if profileKey == "BellaAurora" then "BellaAurora" else "AyaHuma")
+
+	local template = findDemonTemplate(preferredTemplate)
 	if not template then
-		warn("[EnemyService] No se encontró ReplicatedStorage.Assets.Enemies.Demon_Penitent (ni 01_Demon_Penitent). Usando rig temporal visible.")
+		warn("[EnemyService] No se encontró ReplicatedStorage.Assets.Enemies." .. preferredTemplate .. ". Usando rig temporal visible.")
 		local fb = buildFallbackVisibleDemon(groundedPos, container)
+		fb:SetAttribute("EnemyType", profileKey)
+		fb:SetAttribute("EnemyProfile", profileKey)
+		fb:SetAttribute("EnemyLevel", level)
+		fb:SetAttribute("EnemyDamage", computed.Damage)
 		fb:SetAttribute("CoinReward", coinReward)
+		applyEnemyCollisionGroup(fb)
 		return fb
 	end
 
 	local demon = Instance.new("Model")
-	demon.Name = "AyaHuma"
+	demon.Name = profileKey
 	demon:SetAttribute("IsEnemy", true)
+	demon:SetAttribute("EnemyType", profileKey)
+	demon:SetAttribute("EnemyProfile", profileKey)
+	demon:SetAttribute("EnemyLevel", level)
+	demon:SetAttribute("EnemyRank", "Normal")
+	demon:SetAttribute("EnemyDamage", computed.Damage)
 	demon:SetAttribute("CoinReward", coinReward)
 	demon.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 
@@ -375,13 +461,12 @@ local function buildDemonFromTemplate(
 	visual.Name = "VisualBody"
 	visual.Parent = demon
 
+	local targetH = if profileKey == "BellaAurora" then 8.2 else 11.2
 	if visual:IsA("Model") then
-		-- Usar WorldPivot en ejes del mundo (evita que PrimaryPart rotado de FBX invierta GetBoundingBox)
 		visual.PrimaryPart = nil
-		-- Auto-escalar a ~11.2 studs (cuerpo + halo) si Roblox importó 1m = 1 stud (~1.9–3.3 studs)
 		local _, rawSize = visual:GetBoundingBox()
-		if rawSize.Y > 0.1 and rawSize.Y < 7.0 then
-			visual:ScaleTo(11.2 / rawSize.Y)
+		if rawSize.Y > 0.1 and rawSize.Y < (targetH * 0.72) then
+			visual:ScaleTo(targetH / rawSize.Y)
 		end
 		visual:PivotTo(CFrame.new(groundedPos))
 		local bCF, bSize = visual:GetBoundingBox()
@@ -391,16 +476,18 @@ local function buildDemonFromTemplate(
 		visual.CFrame = CFrame.new(groundedPos + Vector3.new(0, visual.Size.Y * 0.5, 0))
 	end
 
-	styleDemonVisual(visual)
+	if profileKey == "AyaHuma" then
+		styleDemonVisual(visual)
+	end
 
 	local bCF, bSize = demon:GetBoundingBox()
-	local totalHeight = math.clamp(bSize.Y, 6.0, 14.0)
-	local rootHeight = 3.6
+	local totalHeight = math.clamp(bSize.Y, 5.5, 14.0)
+	local rootHeight = 3.4
 	local centerY = groundY + (totalHeight * 0.45)
 
 	local root = Instance.new("Part")
 	root.Name = "HumanoidRootPart"
-	root.Size = Vector3.new(2.8, rootHeight, 2.2)
+	root.Size = Vector3.new(2.6, rootHeight, 2.2)
 	root.CFrame = CFrame.new(bCF.Position.X, centerY, bCF.Position.Z)
 	root.Transparency = 1
 	root.Anchored = true
@@ -427,21 +514,32 @@ local function buildDemonFromTemplate(
 	local connectedJoints = DemonAnimator.RigAndRegister(demon, root, visual)
 	if not loggedRigOnce then
 		loggedRigOnce = true
-		print("[EnemyService] Motor6D conectados en Demon_Penitent: " .. table.concat(connectedJoints, ", "))
+		print("[EnemyService] Motor6D conectados en " .. profileKey .. ": " .. table.concat(connectedJoints, ", "))
 	end
 
-	attachGreatsword(demon, root)
+	if profileKey == "AyaHuma" then
+		attachGreatsword(demon, root)
+		attachHeadRedGlow(demon, root)
+	end
 
 	local humanoid = Instance.new("Humanoid")
 	humanoid.MaxHealth = maxHP
 	humanoid.Health = maxHP
-	humanoid.WalkSpeed = Config.Demon.WalkSpeed
+	humanoid.WalkSpeed = computed.Profile.WalkSpeed
 	humanoid.HipHeight = math.max(1.2, (centerY - groundY) - (rootHeight * 0.5))
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 	humanoid.Parent = demon
 
-	attachHeadRedGlow(demon, root)
-	createOverheadBar(root, humanoid, displayName)
+	local headPart = demon:FindFirstChild("Head", true) :: BasePart?
+	OverheadHealthBar.Attach(demon, {
+		Adornee = headPart or root,
+		Humanoid = humanoid,
+		DisplayName = displayName,
+		Level = level,
+		Rank = "Normal",
+		StudsOffsetY = if headPart then 2.6 else (totalHeight * 0.52),
+	})
+	applyEnemyCollisionGroup(demon)
 	demon.Parent = container
 
 	task.defer(function()
@@ -451,28 +549,50 @@ local function buildDemonFromTemplate(
 		end
 	end)
 
-	print(string.format("[EnemyService] Penitente real spawneado en (%.1f, %.1f, %.1f) | HipHeight=%.2f", groundedPos.X, groundY, groundedPos.Z, humanoid.HipHeight))
 	return demon
 end
 
-local function findNearestPlayer(pos: Vector3, maxDist: number): (Player?, BasePart?, number)
+local function safeFireVFX(payload: { [string]: any })
+	local ok, err = pcall(function()
+		local ev = Remotes.Get("EnemyVFX")
+		if not ev then
+			warn("[CombatDiag] Sin evento EnemyVFX")
+			return
+		end
+		ev:FireAllClients(payload)
+	end)
+	if not ok then
+		warn("[CombatDiag] Error enviando EnemyVFX: " .. tostring(err))
+	end
+end
+
+local function findNearestPlayer(pos: Vector3, maxDist: number, enemyModel: Model?): (Player?, BasePart?, number)
 	local bestPlayer: Player? = nil
 	local bestRoot: BasePart? = nil
 	local bestDist = maxDist
-	local maxCombatZ = Config.Demon.CombatZoneMaxZ or 74.0
 
 	for _, player in ipairs(Players:GetPlayers()) do
 		local char = player.Character
-		if char then
+		-- Modo Showcase / Tráiler: los enemigos ignoran al jugador que está grabando
+		if char and player:GetAttribute("ShowcaseMode") ~= true then
 			local hum = char:FindFirstChildOfClass("Humanoid")
 			local r = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-			-- Zonas Seguras (Paseo Comercial y Plaza Colonial Redonda): los demonios ignoran al jugador
+			-- Zonas Seguras (Paseo Comercial y Plaza Colonial Redonda): los enemigos ignoran al jugador
 			if hum and r and hum.Health > 0 and not Config.IsInSafeZone(r.Position) then
 				local d = (r.Position - pos).Magnitude
 				if d < bestDist then
-					bestDist = d
-					bestPlayer = player
-					bestRoot = r
+					-- Raycast obligatorio de línea de visión (origen y destino a +1.5 studs Y)
+					local ignoreList: { Instance } = if enemyModel then { enemyModel, char } else { char }
+					local hasLOS = CombatService.HasLineOfSight(
+						pos + Vector3.new(0, 1.5, 0),
+						r.Position + Vector3.new(0, 1.5, 0),
+						ignoreList
+					)
+					if hasLOS then
+						bestDist = d
+						bestPlayer = player
+						bestRoot = r
+					end
 				end
 			end
 		end
@@ -481,12 +601,277 @@ local function findNearestPlayer(pos: Vector3, maxDist: number): (Player?, BaseP
 	return bestPlayer, bestRoot, bestDist
 end
 
+local function hasWallAhead(origin: BasePart | Vector3, dirUnit: Vector3, checkDist: number, enemyModel: Model): boolean
+	local pos = if typeof(origin) == "Vector3" then origin else origin.Position
+	local hasLOS = CombatService.HasLineOfSight(
+		pos + Vector3.new(0, 1.5, 0),
+		pos + Vector3.new(0, 1.5, 0) + dirUnit * checkDist,
+		{ enemyModel }
+	)
+	return not hasLOS
+end
+
+local function ensureSkeletonTemplate(): Model?
+	local ssEnemies = ServerStorage:FindFirstChild("Enemies")
+	if ssEnemies then
+		local skel = ssEnemies:FindFirstChild("EsqueletoInvocado")
+		if skel and skel:IsA("Model") then
+			return skel
+		end
+	end
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local rsEnemies = assets and assets:FindFirstChild("Enemies")
+	local fallback = rsEnemies and rsEnemies:FindFirstChild("SummonedSkeleton")
+	if fallback and fallback:IsA("Model") then
+		return fallback
+	end
+	return nil
+end
+
+-- Invocación de Esqueletos aliados para Bella Aurora (~30% vida de Aurora, telegrafiado propio, sin loot/XP, CollisionGroup EnemyNPC)
+local function spawnAuroraSkeleton(
+	ownerModel: Model,
+	spawnPos: Vector3,
+	container: Folder,
+	ownerMaxHP: number,
+	ownerDmg: number,
+	floorIndex: number?,
+	originY: number?
+): Model
+	local tpl = ensureSkeletonTemplate()
+	local skHP = math.max(25, math.floor(ownerMaxHP * 0.30))
+	local skDmg = math.max(6, math.floor(ownerDmg * 0.65))
+
+	local sk: Model
+	local root: BasePart
+	local hum: Humanoid
+
+	local tplRoot = tpl and tpl:FindFirstChild("HumanoidRootPart")
+	local tplHum = tpl and tpl:FindFirstChildOfClass("Humanoid")
+	if tpl and tplRoot and tplRoot:IsA("BasePart") and tplHum then
+		sk = tpl:Clone()
+		sk.Name = "EsqueletoDeAurora"
+		sk.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+		root = sk:FindFirstChild("HumanoidRootPart") :: BasePart
+		hum = sk:FindFirstChildOfClass("Humanoid") :: Humanoid
+		sk.PrimaryPart = root
+		for _, d in ipairs(sk:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.Anchored = (d == root)
+				d.CanCollide = (d == root)
+				d.Massless = (d ~= root)
+			end
+		end
+		sk:PivotTo(CFrame.new(spawnPos + Vector3.new(0, 3.0, 0)))
+		local bCF, bSz = sk:GetBoundingBox()
+		local minY = bCF.Position.Y - bSz.Y * 0.5
+		sk:PivotTo(sk:GetPivot() + Vector3.new(0, spawnPos.Y - minY, 0))
+	else
+		sk = Instance.new("Model")
+		sk.Name = "EsqueletoDeAurora"
+		sk.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+
+		local rPart = Instance.new("Part")
+		rPart.Name = "HumanoidRootPart"
+		rPart.Size = Vector3.new(2.0, 3.0, 1.6)
+		rPart.CFrame = CFrame.new(spawnPos + Vector3.new(0, 3.2, 0))
+		rPart.Transparency = 1
+		rPart.Anchored = true
+		rPart.CanCollide = true
+		rPart.Parent = sk
+		sk.PrimaryPart = rPart
+		root = rPart
+
+		if tpl then
+			local vis = tpl:Clone()
+			vis.Name = "VisualBody"
+			vis.Parent = sk
+			vis.PrimaryPart = nil
+			local _, rSz = vis:GetBoundingBox()
+			if rSz.Y > 0.1 and rSz.Y < 4.5 then
+				vis:ScaleTo(6.2 / rSz.Y)
+			end
+			vis:PivotTo(CFrame.new(spawnPos))
+			local bCF, bSz = vis:GetBoundingBox()
+			vis:PivotTo(vis:GetPivot() + Vector3.new(0, spawnPos.Y - (bCF.Position.Y - bSz.Y * 0.5), 0))
+			for _, d in ipairs(vis:GetDescendants()) do
+				if d:IsA("BasePart") then
+					d.Anchored = false
+					d.CanCollide = false
+					d.Massless = true
+					local w = Instance.new("WeldConstraint")
+					w.Part0 = root
+					w.Part1 = d
+					w.Parent = root
+				end
+			end
+		else
+			local body = Instance.new("Part")
+			body.Name = "Torso"
+			body.Size = Vector3.new(1.8, 3.2, 1.0)
+			body.CFrame = root.CFrame
+			body.Color = Color3.fromRGB(205, 198, 182)
+			body.Material = Enum.Material.Limestone
+			body.CanCollide = false
+			body.Massless = true
+			body.Parent = sk
+			local w = Instance.new("WeldConstraint")
+			w.Part0 = root
+			w.Part1 = body
+			w.Parent = root
+		end
+
+		local h = Instance.new("Humanoid")
+		h.HipHeight = 1.6
+		h.Parent = sk
+		hum = h
+	end
+
+	sk:SetAttribute("IsEnemy", true)
+	sk:SetAttribute("IsSummon", true)
+	sk:SetAttribute("NoLoot", true)
+	sk:SetAttribute("EnemyType", "EsqueletoInvocado")
+	sk:SetAttribute("EnemyProfile", "EsqueletoInvocado")
+	sk:SetAttribute("EnemyRank", "Normal")
+	sk:SetAttribute("EnemyLevel", tonumber(ownerModel:GetAttribute("EnemyLevel")) or 10)
+	sk:SetAttribute("EnemyDamage", skDmg)
+
+	hum.MaxHealth = skHP
+	hum.Health = skHP
+	hum.WalkSpeed = 16.5
+	hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	hum.BreakJointsOnDeath = false
+
+	applyEnemyCollisionGroup(sk)
+
+	local skull = sk:FindFirstChild("Skull", true) :: BasePart?
+	OverheadHealthBar.Attach(sk, {
+		Adornee = skull or root,
+		Humanoid = hum,
+		DisplayName = "Esqueleto de Aurora",
+		Level = tonumber(ownerModel:GetAttribute("EnemyLevel")) or 10,
+		Rank = "Normal",
+		StudsOffsetY = if skull then 2.2 else 3.8,
+	})
+	sk.Parent = container
+	task.defer(function()
+		if root.Parent then
+			root.Anchored = false
+			root:SetNetworkOwner(nil)
+		end
+	end)
+
+	-- IA ligera de 3 fases con telegrafiado amarillo/blanco + LOS anti-paredes + anti-caída + protección pcall
+	task.spawn(function()
+		local lastAtk = 0.0
+		local isAttacking = false
+		local baseSpeed = 16.5
+		local homeY = originY or spawnPos.Y
+		while sk.Parent and hum.Health > 0 and ownerModel.Parent do
+			if root.Anchored then
+				root.Anchored = false
+			end
+			-- Protección anti-caída para esqueletos invocados en 2.º / 3.º piso
+			if floorIndex ~= nil and root.Position.Y < (homeY - 6.0) then
+				root.AssemblyLinearVelocity = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
+				sk:PivotTo(CFrame.new(spawnPos + Vector3.new(0, 3.2, 0)))
+				hum:MoveTo(spawnPos)
+				task.wait(0.25)
+				continue
+			end
+			local stunUntil = sk:GetAttribute("StunUntil")
+			if type(stunUntil) == "number" and os.clock() < stunUntil then
+				hum:MoveTo(root.Position)
+				task.wait(0.15)
+				continue
+			end
+			local plr, pRoot, d = findNearestPlayer(root.Position, 48, sk)
+			if pRoot and floorIndex ~= nil and math.abs(pRoot.Position.Y - homeY) > 7.5 then
+				plr, pRoot = nil, nil
+			end
+			if plr and pRoot then
+				local now = os.clock()
+				if not isAttacking and d <= 7.8 and (now - lastAtk) >= 1.50 then
+					isAttacking = true
+					lastAtk = now
+					local okAtk, errAtk = pcall(function()
+						hum.WalkSpeed = 0
+						hum:MoveTo(root.Position)
+						local look = Vector3.new(pRoot.Position.X, root.Position.Y, pRoot.Position.Z)
+						root.CFrame = CFrame.lookAt(root.Position, look)
+						-- Fase 1: Windup 0.48s con diamante amarillo/blanco parryable
+						safeFireVFX({
+							Kind = "Telegraph",
+							Position = root.Position + Vector3.new(0, 2.8, 0),
+							Theme = "Necromancer",
+							AttackKind = "Parryable",
+							Duration = 0.48,
+						})
+						task.wait(0.48)
+						-- Fase 2: Activa (distancia + LOS)
+						local stunChk = sk:GetAttribute("StunUntil")
+						if not sk.Parent or hum.Health <= 0 or not pRoot.Parent then
+							return
+						end
+						if type(stunChk) == "number" and os.clock() < stunChk then
+							warn("[CombatDiag] Ataque de Esqueleto cancelado — Aturdido durante windup")
+							return
+						end
+						safeFireVFX({ Kind = "SlashArc", CFrame = root.CFrame, Style = "HorizontalRL", Theme = "Necromancer", Scale = 0.95 })
+						local curDist = (pRoot.Position - root.Position).Magnitude
+						if curDist <= 9.2 then
+							CombatService.ResolveIncomingEnemyHit(plr, sk, skDmg, false)
+						else
+							warn(string.format("[CombatDiag] Ataque de Esqueleto cancelado — Fuera de rango (%.1f > 9.2)", curDist))
+						end
+						task.wait(0.65)
+					end)
+					isAttacking = false
+					hum.WalkSpeed = baseSpeed
+					if not okAtk then
+						warn("[CombatDiag] Error en ataque de Esqueleto: " .. tostring(errAtk))
+					end
+				else
+					hum.WalkSpeed = baseSpeed
+					hum:MoveTo(pRoot.Position)
+					task.wait(0.22)
+				end
+			else
+				task.wait(0.35)
+			end
+		end
+		if sk.Parent then
+			safeFireVFX({ Kind = "DeathAshes", Position = root.Position + Vector3.new(0, 1.5, 0), Theme = "Necromancer" })
+			sk:Destroy()
+		end
+	end)
+
+	return sk
+end
+
 type DemonAIOpts = {
 	AttackDamage: number?,
 	LeashRadius: number?,
 	ZoneName: string?,
-	RespawnOpts: { DisplayName: string?, MaxHealth: number?, CoinReward: number?, SkipGroundRaycast: boolean?, TemplateName: string? }?,
+	LevelMin: number?,
+	LevelMax: number?,
+	AllowBellaAurora: boolean?,
+	SkipGroundRaycast: boolean?,
+	RespawnFixed: number?,
+	FloorIndex: number?,
+	RespawnOpts: BuildEnemyOpts?,
 }
+
+local function rollZoneEnemySpec(aiOpts: DemonAIOpts?): (CombatBalanceConfig.EnemyProfileKey, number)
+	local minL = (aiOpts and aiOpts.LevelMin) or 1
+	local maxL = (aiOpts and aiOpts.LevelMax) or 3
+	local level = math.random(minL, maxL)
+	local allowBella = (aiOpts and aiOpts.AllowBellaAurora == true)
+	-- Variedad equilibrada 50% Aya Huma / 50% Bella Aurora en Interior y Catacumbas
+	local profileKey: CombatBalanceConfig.EnemyProfileKey = if allowBella and math.random() < 0.50 then "BellaAurora" else "AyaHuma"
+	return profileKey, level
+end
 
 local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiOpts: DemonAIOpts?)
 	local humanoid = demon:FindFirstChildOfClass("Humanoid")
@@ -497,51 +882,73 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 
 	local alive = true
 	local lastAttack = 0.0
-	local lastGapCloser = 0.0
-	local strafeSign = if math.random() < 0.5 then 1 else -1
-	local nextStrafeFlip = 0.0
+	local combatEntered = false
+	local nextSummonTime = math.huge
+	local summonedSkeletons: { Model } = {}
 	local nextPatrol = 0.0
-	local attackDmg = (aiOpts and aiOpts.AttackDamage) or Config.Demon.AttackDamage
-	local leashRadius = aiOpts and aiOpts.LeashRadius
+	local profileKey = (tostring(demon:GetAttribute("EnemyProfile") or "AyaHuma")) :: CombatBalanceConfig.EnemyProfileKey
+	local enemyTypeAttr = tostring(demon:GetAttribute("EnemyType") or profileKey)
+	local isBellaAurora = (enemyTypeAttr == "BellaAurora" or profileKey == "BellaAurora")
+	local vfxTheme = if isBellaAurora then "BellaAurora" else "AyaHuma"
+	local enemyLevel = tonumber(demon:GetAttribute("EnemyLevel")) or 1
+	local maxHPVal = humanoid.MaxHealth
+	local attackDmg = tonumber(demon:GetAttribute("EnemyDamage")) or (aiOpts and aiOpts.AttackDamage) or Config.Demon.AttackDamage
+	local leashRadius = math.min((aiOpts and aiOpts.LeashRadius) or 65, 65)
 	local zoneName = (aiOpts and aiOpts.ZoneName) or "Plaza"
+	local floorIndex: number? = aiOpts and aiOpts.FloorIndex
+	local originY = homePos.Y
 	demon:SetAttribute("EnemyZone", zoneName)
+	if floorIndex ~= nil then
+		demon:SetAttribute("FloorIndex", floorIndex)
+	end
+
+	local function destroyAllSummons()
+		for _, sk in ipairs(summonedSkeletons) do
+			if sk and sk.Parent then
+				local sr = sk:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if sr then
+					Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "DeathAshes", Position = sr.Position + Vector3.new(0, 1.5, 0), Theme = "Necromancer" })
+				end
+				sk:Destroy()
+			end
+		end
+		table.clear(summonedSkeletons)
+	end
+
+	local function countAliveSummons(): number
+		local n = 0
+		for i = #summonedSkeletons, 1, -1 do
+			local sk = summonedSkeletons[i]
+			local sh = sk and sk.Parent and sk:FindFirstChildOfClass("Humanoid")
+			if sh and sh.Health > 0 then
+				n += 1
+			else
+				table.remove(summonedSkeletons, i)
+			end
+		end
+		return n
+	end
 
 	humanoid.Died:Connect(function()
 		if not alive then
 			return
 		end
 		alive = false
+		-- Al morir Bella Aurora, todos sus esqueletos invocados se desvanecen de inmediato
+		destroyAllSummons()
 
 		local killer = lastAttackerByEnemy[demon]
 		if not killer then
-			local p, _, _ = findNearestPlayer(root.Position, 80)
+			local p, _, _ = findNearestPlayer(root.Position, 80, demon)
 			killer = p
 		end
 		lastAttackerByEnemy[demon] = nil
 		consecutiveHitsByEnemy[demon] = nil
 
-		if killer then
-			local rewardAttr = demon:GetAttribute("CoinReward")
-			local reward = if type(rewardAttr) == "number" then rewardAttr else Config.Demon.CoinReward
-			GameLoop.AddKillReward(killer, reward)
-			local xpGain = if zoneName == "Catacombs" then 90 else 45
-			ProgressionService.AddXP(killer, xpGain)
-			-- Drop de material persistente en SessionData (EsenciaAyaHuma)
-			local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
-			local getFn = api and api:FindFirstChild("GetData")
-			local syncFn = api and api:FindFirstChild("SyncUI")
-			if getFn and getFn:IsA("BindableFunction") then
-				local data = getFn:Invoke(killer)
-				if type(data) == "table" and type(data.Materials) == "table" then
-					data.Materials.EsenciaAyaHuma = (tonumber(data.Materials.EsenciaAyaHuma) or 0) + 1
-				end
-			end
-			if syncFn and syncFn:IsA("BindableFunction") then
-				syncFn:Invoke(killer)
-			end
-		end
+		-- Distribuir recompensas por contribución (>= 15% daño o golpe final) + drops + Constelaciones
+		EnemyRewardService.DistributeDeathRewards(demon, profileKey, enemyLevel, maxHPVal, killer)
 
-		-- Muerte dramática fluida: cae de rodillas -> colapsa al suelo + cenizas oscuras (cero explosión de piezas)
+		-- Muerte dramática fluida: cae de rodillas -> colapsa al suelo + cenizas oscuras
 		humanoid.BreakJointsOnDeath = false
 		DemonAnimator.TriggerDeathCollapse(demon)
 		Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "DeathAshes", Position = root.Position + Vector3.new(0, 2.5, 0), Theme = "AyaHuma" })
@@ -565,9 +972,16 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 		root.Anchored = true
 		Debris:AddItem(demon, 1.8)
 
-		task.delay(Config.Demon.RespawnDelay, function()
-			if container.Parent then
-				local fresh = buildDemonFromTemplate(homePos, container, aiOpts and aiOpts.RespawnOpts or nil)
+		-- Respawn: fijo en Plaza (25s) o aleatorio 20-30s en interiores/catacumbas
+		local respawnDelay = (aiOpts and aiOpts.RespawnFixed) or math.random(20, 30)
+		task.delay(respawnDelay, function()
+			if container.Parent and not isInsideBossChamber(homePos) then
+				local nextProfile, nextLevel = rollZoneEnemySpec(aiOpts)
+				local fresh = buildDemonFromTemplate(homePos, container, {
+					ProfileKey = nextProfile,
+					Level = nextLevel,
+					SkipGroundRaycast = aiOpts and aiOpts.SkipGroundRaycast or false,
+				})
 				runDemonAI(fresh, homePos, container, aiOpts)
 			end
 		end)
@@ -575,122 +989,287 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 
 	task.spawn(function()
 		local maxCombatZ = Config.Demon.CombatZoneMaxZ or 74.0
+		local effectiveLeash = math.min(leashRadius or 65, 65)
+		local isReturningHome = false
+		local isAttacking = false
+		local baseWalkSpeed = humanoid.WalkSpeed
+		local chaseSpeed = if isBellaAurora then 19.5 else Config.Demon.ChaseSpeed
+		local MELEE_ATTACK_RANGE = 8.2 -- Rango efectivo de ataque cuerpo a cuerpo (7.5..8.5)
+		local MELEE_STOP_DIST = 7.0    -- Distancia de parada estrictamente menor que AttackRange
+
+		local function safeTriggerAnim(atkName: "QuickSlash" | "OverheadSlam" | "LungeThrust")
+			local ok, err = pcall(function()
+				DemonAnimator.TriggerAttack(demon, atkName)
+			end)
+			if not ok then
+				warn("[CombatDiag] Error en DemonAnimator: " .. tostring(err))
+			end
+		end
+
+		local function moveSmartToward(destPos: Vector3, speed: number)
+			humanoid.WalkSpeed = speed
+			local toDest = (destPos - root.Position) * Vector3.new(1, 0, 1)
+			local distXZ = toDest.Magnitude
+			if distXZ < 1.2 then
+				humanoid:MoveTo(root.Position)
+				return
+			end
+
+			-- A corta distancia (< 18 studs) con línea de visión directa: MoveTo directo sin depender de Pathfinding
+			local blocked = hasWallAhead(root.Position, toDest.Unit, math.min(distXZ, 10.0), demon)
+			if not blocked and distXZ <= 18.0 then
+				humanoid:MoveTo(destPos)
+				return
+			end
+
+			local path = PathfindingService:CreatePath({
+				AgentRadius = 2.4,
+				AgentHeight = 9.0,
+				AgentCanJump = false,
+			})
+			local ok = pcall(function()
+				path:ComputeAsync(root.Position, destPos)
+			end)
+			if ok and path.Status == Enum.PathStatus.Success then
+				local waypoints = path:GetWaypoints()
+				local nextWp = waypoints[2] or waypoints[1]
+				if nextWp then
+					humanoid:MoveTo(nextWp.Position)
+					return
+				end
+			end
+			if not blocked then
+				humanoid:MoveTo(destPos)
+			else
+				humanoid:MoveTo(homePos)
+			end
+		end
+
 		while alive and demon.Parent do
-			-- Si está aturdido por un Parry perfecto del jugador, espera inmóvil
+			-- Garantizar que el NPC vivo nunca quede anclado
+			if root.Anchored then
+				root.Anchored = false
+			end
+
+			-- Respaldo Anti-Caída para pisos superiores (2.º y 3.º piso): si cae > 6 studs bajo su originY, regresa a homePos y resetea aggro
+			if floorIndex ~= nil and root.Position.Y < (originY - 6.0) then
+				root.AssemblyLinearVelocity = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
+				demon:PivotTo(CFrame.new(homePos + Vector3.new(0, 3.4, 0)))
+				humanoid:MoveTo(homePos)
+				isReturningHome = false
+				combatEntered = false
+				nextSummonTime = math.huge
+				task.wait(0.25)
+				continue
+			end
+
+			-- Si está aturdido por un Parry perfecto del jugador (1.2s), espera inmóvil
 			local stunUntil = demon:GetAttribute("StunUntil")
 			if type(stunUntil) == "number" and os.clock() < stunUntil then
 				humanoid:MoveTo(root.Position)
-				task.wait(0.15)
+				task.wait(0.12)
 				continue
 			end
 
-			-- Leashing por zona: en Plaza respeta CombatZoneMaxZ; en Catacumbas/zonas cerradas respeta LeashRadius (35 studs)
-			if leashRadius then
-				local distHome = (root.Position - homePos).Magnitude
-				if distHome > leashRadius then
-					humanoid.WalkSpeed = Config.Demon.WalkSpeed
-					humanoid:MoveTo(homePos)
-					task.wait(0.6)
-					continue
+			-- Leashing estricto (<= 65 studs), zonas seguras y exclusión de cámaras de jefes
+			local distHome = (root.Position - homePos).Magnitude
+			local outOfBounds = distHome > effectiveLeash
+				or isInsideBossChamber(root.Position)
+				or (zoneName == "Plaza" and (root.Position.Z > (maxCombatZ - 2.0) or Config.IsInSafeZone(root.Position)))
+
+			if outOfBounds then
+				isReturningHome = true
+				combatEntered = false
+				nextSummonTime = math.huge
+			elseif isReturningHome and distHome <= 8 then
+				isReturningHome = false
+			end
+
+			if isReturningHome then
+				if humanoid.Health > 0 and humanoid.Health < humanoid.MaxHealth then
+					humanoid.Health = math.min(humanoid.MaxHealth, humanoid.Health + humanoid.MaxHealth * 0.08)
 				end
-			elseif zoneName == "Plaza" and (root.Position.Z > (maxCombatZ - 2.0) or Config.IsInSafeZone(root.Position)) then
-				humanoid.WalkSpeed = Config.Demon.WalkSpeed
-				humanoid:MoveTo(homePos)
-				task.wait(0.6)
+				moveSmartToward(homePos, chaseSpeed)
+				task.wait(0.35)
 				continue
 			end
 
-			local searchRange = if leashRadius then math.min(Config.Demon.AggroRange, leashRadius) else Config.Demon.AggroRange
-			local targetPlayer, targetRoot, dist = findNearestPlayer(root.Position, searchRange)
-			if targetRoot and leashRadius and (targetRoot.Position - homePos).Magnitude > (leashRadius + 6) then
-				targetPlayer, targetRoot = nil, nil
+			-- Enemigos normales detectan libremente por distancia (48-55 studs) + LOS real (independientes de BossArenaZone)
+			local searchRange = math.clamp(Config.Demon.AggroRange or 54, 45, 55)
+			local targetPlayer, targetRoot, dist = findNearestPlayer(root.Position, searchRange, demon)
+			if targetRoot then
+				local tooFarFromHome = (targetRoot.Position - homePos).Magnitude > (effectiveLeash + 4)
+				local wrongFloor = (floorIndex ~= nil) and (math.abs(targetRoot.Position.Y - originY) > 7.5)
+				if tooFarFromHome or wrongFloor or isInsideBossChamber(targetRoot.Position) then
+					targetPlayer, targetRoot = nil, nil
+				end
 			end
 
 			if targetPlayer and targetRoot then
 				local now = os.clock()
-				-- Si acaba de hacer backstep defensivo, reinicia cooldown para contraatacar al instante
+				if not combatEntered then
+					combatEntered = true
+					if isBellaAurora then
+						-- Primera invocación exactamente 4 segundos después de entrar en combate
+						nextSummonTime = now + 4.0
+					end
+				end
+
 				local counterAt = demon:GetAttribute("TriggerCounterAttack")
 				if type(counterAt) == "number" and (now - counterAt) < 0.45 then
 					lastAttack = 0
 					demon:SetAttribute("TriggerCounterAttack", nil)
 				end
 
-				-- 4. Salto / Estocada Caza-Fugas si el jugador se aleja entre 16 y 26 studs
-				if dist >= 16 and dist <= 26 and (now - lastGapCloser) >= 4.2 and (now - lastAttack) >= 1.1 then
-					lastGapCloser = now
+				-- MECÁNICA DE BELLA AURORA: 4s tras entrar en combate y luego cada 14s mientras tenga < 2 esqueletos vivos
+				if not isAttacking and isBellaAurora and now >= nextSummonTime and countAliveSummons() < 2 and dist <= 40 then
+					isAttacking = true
+					nextSummonTime = now + 14.0
 					lastAttack = now
-					humanoid:MoveTo(root.Position)
-					local lookTarget = Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z)
-					root.CFrame = CFrame.lookAt(root.Position, lookTarget)
-					DemonAnimator.TriggerAttack(demon, "LungeThrust")
-
-					local hl = Instance.new("Highlight")
-					hl.FillColor = Color3.fromRGB(235, 35, 85)
-					hl.OutlineColor = Color3.fromRGB(255, 210, 110)
-					hl.FillTransparency = 0.35
-					hl.Adornee = demon
-					hl.Parent = demon
-					task.wait(0.35)
-					if hl.Parent then hl:Destroy() end
-
-					if alive and demon.Parent and targetRoot.Parent then
-						local stunC = demon:GetAttribute("StunUntil")
-						if not (type(stunC) == "number" and os.clock() < stunC) then
-							local fwd = (targetRoot.Position - root.Position) * Vector3.new(1, 0, 1)
-							if fwd.Magnitude > 0.1 then
-								root.AssemblyLinearVelocity = fwd.Unit * 58 + Vector3.new(0, 7, 0)
-							end
-							task.wait(0.22)
-							if alive and demon.Parent and targetRoot.Parent and (targetRoot.Position - root.Position).Magnitude <= 12.5 then
-								CombatService.ResolveIncomingEnemyHit(targetPlayer, demon, math.round(attackDmg * 1.2))
-							end
-						end
-					end
-					task.wait(0.35)
-					continue
-				end
-
-				if dist <= Config.Demon.AttackRange then
-					if now - lastAttack >= Config.Demon.AttackCooldown then
-						lastAttack = now
+					local sumHl: Highlight? = nil
+					local okSum, errSum = pcall(function()
+						humanoid.WalkSpeed = 0
 						humanoid:MoveTo(root.Position)
-
 						local lookTarget = Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z)
 						root.CFrame = CFrame.lookAt(root.Position, lookTarget)
 
-						-- Alternar dinámicamente: Combo 2 Golpes (QuickSlash+Revés), Delayed Overhead (0.75s) y LungeThrust
+						safeTriggerAnim("OverheadSlam")
+						safeFireVFX({ Kind = "SummonAura", Position = root.Position, Duration = 1.0 })
+						safeFireVFX({
+							Kind = "Telegraph",
+							Position = root.Position + Vector3.new(0, 4.0, 0),
+							Theme = "BellaAurora",
+							AttackKind = "Parryable",
+							Duration = 0.95,
+						})
+
+						-- Sonido espectral 3D de invocación
+						local sfx = Instance.new("Sound")
+						sfx.SoundId = "rbxassetid://9114221735"
+						sfx.Volume = 0.85
+						sfx.PlaybackSpeed = 0.78
+						sfx.RollOffMaxDistance = 65
+						sfx.Parent = root
+						sfx:Play()
+						Debris:AddItem(sfx, 2.5)
+
+						local hl = Instance.new("Highlight")
+						hl.FillColor = Color3.fromRGB(155, 50, 245)
+						hl.OutlineColor = Color3.fromRGB(195, 255, 175)
+						hl.FillTransparency = 0.22
+						hl.Adornee = demon
+						hl.Parent = demon
+						sumHl = hl
+
+						task.wait(1.0)
+						if hl.Parent then hl:Destroy() end
+
+						local stunCheck = demon:GetAttribute("StunUntil")
+						if alive and demon.Parent and not (type(stunCheck) == "number" and os.clock() < stunCheck) then
+							local toSpawn = 2 - countAliveSummons()
+							local rightVec = root.CFrame.RightVector
+							local lookVec = root.CFrame.LookVector
+							for sIdx = 1, toSpawn do
+								local side = if sIdx == 1 then -1 else 1
+								local offset = rightVec * (side * 4.5) + lookVec * 1.5
+								local desiredPos = root.Position + offset
+								if hasWallAhead(root.Position, offset.Unit, offset.Magnitude + 1.2, demon) then
+									-- Intentar frente directo o lado opuesto para no spawnear dentro de una pared
+									local altOffset = lookVec * 3.8
+									if not hasWallAhead(root.Position, altOffset.Unit, altOffset.Magnitude + 1.0, demon) then
+										desiredPos = root.Position + altOffset
+									else
+										desiredPos = root.Position
+									end
+								end
+								-- Alinear Y al piso exacto donde está parada Bella Aurora
+								desiredPos = Vector3.new(desiredPos.X, originY, desiredPos.Z)
+								local skel = spawnAuroraSkeleton(demon, desiredPos, container, maxHPVal, attackDmg, floorIndex, originY)
+								table.insert(summonedSkeletons, skel)
+							end
+						end
+						task.wait(0.60)
+					end)
+					if sumHl and sumHl.Parent then sumHl:Destroy() end
+					isAttacking = false
+					humanoid.WalkSpeed = baseWalkSpeed
+					if not okSum then
+						warn("[CombatDiag] Error en invocación de Bella Aurora: " .. tostring(errSum))
+					end
+					continue
+				end
+
+				-- ATAQUE CUERPO A CUERPO CON TELEGRAFIADO DE 3 FASES (PROTEGIDO CON pcall Y LIMPIEZA GARANTIZADA)
+				if not isAttacking and dist <= MELEE_ATTACK_RANGE and (now - lastAttack) >= Config.Demon.AttackCooldown then
+					isAttacking = true
+					lastAttack = now
+					local telegraphHl: Highlight? = nil
+					local okAtk, errAtk = pcall(function()
+						humanoid.WalkSpeed = 0
+						humanoid:MoveTo(root.Position)
+						local lookTarget = Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z)
+						root.CFrame = CFrame.lookAt(root.Position, lookTarget)
+
 						local roll = math.random(1, 3)
 						local atkType: "QuickSlash" | "OverheadSlam" | "LungeThrust" = if roll == 1
 							then "QuickSlash"
 							elseif roll == 2 then "OverheadSlam"
 							else "LungeThrust"
-						-- Telegrafiado Souls (mínimo 0.45s) para dar ventana real de esquive o Parry
-						local windupSec = if atkType == "QuickSlash" then 0.45 elseif atkType == "OverheadSlam" then 0.72 else 0.48
-						local dmgMult = if atkType == "OverheadSlam" then 1.50 elseif atkType == "LungeThrust" then 1.20 else 1.0
+						local isUnblockable = (atkType == "OverheadSlam")
+						local windupSec = if atkType == "QuickSlash" then 0.48 elseif atkType == "OverheadSlam" then 0.70 else 0.50
+						local recoverySec = if atkType == "OverheadSlam" then 0.80 elseif atkType == "LungeThrust" then 0.62 else 0.56
+						local dmgMult = if atkType == "OverheadSlam" then 1.45 elseif atkType == "LungeThrust" then 1.18 else 1.0
 
-						DemonAnimator.TriggerAttack(demon, atkType)
-						Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "Telegraph", Position = root.Position + Vector3.new(0, 3.2, 0), Theme = "AyaHuma" })
+						-- FASE 1: Windup obligatorio (0.48s..0.70s) con aviso visual Amarillo/Rojo
+						safeTriggerAnim(atkType)
+						safeFireVFX({
+							Kind = "Telegraph",
+							Position = root.Position + Vector3.new(0, 3.6, 0),
+							Theme = vfxTheme,
+							AttackKind = if isUnblockable then "Heavy" else "Parryable",
+							Duration = windupSec,
+						})
 
-						local telegraph = Instance.new("Highlight")
-						telegraph.FillColor = if atkType == "OverheadSlam"
-							then Color3.fromRGB(255, 165, 25)
-							elseif atkType == "LungeThrust" then Color3.fromRGB(235, 30, 85)
-							else Color3.fromRGB(255, 55, 40)
-						telegraph.OutlineColor = Color3.fromRGB(255, 220, 110)
-						telegraph.FillTransparency = if atkType == "OverheadSlam" then 0.22 else 0.42
-						telegraph.Adornee = demon
-						telegraph.Parent = demon
-
-						task.wait(windupSec)
-						if telegraph.Parent then
-							telegraph:Destroy()
+						local slamCenter = root.Position + root.CFrame.LookVector * 4.5
+						if isUnblockable then
+							safeFireVFX({
+								Kind = "GroundTelegraph",
+								Position = slamCenter - Vector3.new(0, 2.4, 0),
+								Radius = 8.5,
+								Duration = windupSec,
+							})
 						end
 
-						-- Impulso de embestida en LungeThrust
-						if atkType == "LungeThrust" and alive and demon.Parent then
-							local fwd = (lookTarget - root.Position) * Vector3.new(1, 0, 1)
-							if fwd.Magnitude > 0.1 then
-								root.AssemblyLinearVelocity = fwd.Unit * 48 + Vector3.new(0, 4, 0)
+						local hl = Instance.new("Highlight")
+						hl.FillColor = if isUnblockable then Color3.fromRGB(255, 30, 30) else Color3.fromRGB(255, 225, 95)
+						hl.OutlineColor = if isUnblockable then Color3.fromRGB(255, 110, 90) else Color3.fromRGB(255, 255, 225)
+						hl.FillTransparency = if isUnblockable then 0.22 else 0.42
+						hl.Adornee = demon
+						hl.Parent = demon
+						telegraphHl = hl
+
+						task.wait(windupSec)
+						if hl.Parent then hl:Destroy() end
+
+						if not alive or not demon.Parent then
+							return
+						end
+						local stunCheck = demon:GetAttribute("StunUntil")
+						if type(stunCheck) == "number" and os.clock() < stunCheck then
+							warn(string.format("[CombatDiag] Ataque de %s cancelado — Aturdido durante windup", demon.Name))
+							return
+						end
+
+						-- FASE 2: Activa (giro final hacia el objetivo + VFX + validación distancia + Raycast LOS)
+						if targetRoot.Parent then
+							local faceNow = Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z)
+							root.CFrame = CFrame.lookAt(root.Position, faceNow)
+						end
+						if atkType == "LungeThrust" and targetRoot.Parent then
+							local fwd = (targetRoot.Position - root.Position) * Vector3.new(1, 0, 1)
+							if fwd.Magnitude > 0.1 and not hasWallAhead(root.Position, fwd.Unit, 5.0, demon) then
+								root.AssemblyLinearVelocity = fwd.Unit * 38 + Vector3.new(0, 3, 0)
 							end
 						end
 
@@ -698,170 +1277,125 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 						if swordModel then
 							local bladeP = resolveBasePart(swordModel)
 							if bladeP then
-								Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SwingTrail", Part = bladeP, Theme = "AyaHuma", Duration = 0.32 })
+								safeFireVFX({ Kind = "SwingTrail", Part = bladeP, Theme = vfxTheme, Duration = 0.28 })
 							end
 						end
-						-- Arco de Corte 3D oscuro/rojo en el instante real del golpe
+
 						local slashStyle = if atkType == "OverheadSlam" then "VerticalSlam"
 							elseif atkType == "LungeThrust" then "ThrustCone"
 							else "HorizontalRL"
-						Remotes.Get("EnemyVFX"):FireAllClients({
+						safeFireVFX({
 							Kind = "SlashArc",
 							CFrame = root.CFrame,
 							Style = slashStyle,
-							Theme = "AyaHuma",
-							Scale = if atkType == "OverheadSlam" then 1.45 else 1.22,
+							Theme = vfxTheme,
+							Scale = if isUnblockable then 1.42 else 1.20,
 						})
-						if atkType == "OverheadSlam" and alive and demon.Parent then
-							Remotes.Get("EnemyVFX"):FireAllClients({
+						if isUnblockable then
+							safeFireVFX({
 								Kind = "GroundWave",
-								Position = root.Position + root.CFrame.LookVector * 5.0 - Vector3.new(0, 2.8, 0),
-								Radius = 9,
-								Theme = "AyaHuma",
+								Position = slamCenter - Vector3.new(0, 2.6, 0),
+								Radius = 8.5,
+								Theme = vfxTheme,
 							})
 						end
-						if swordModel then
-							local bladeGlow = Instance.new("Highlight")
-							bladeGlow.FillColor = if atkType == "OverheadSlam" then Color3.fromRGB(255, 175, 35) else Color3.fromRGB(255, 40, 30)
-							bladeGlow.OutlineColor = Color3.fromRGB(255, 225, 130)
-							bladeGlow.FillTransparency = 0.15
-							bladeGlow.Adornee = swordModel
-							bladeGlow.Parent = swordModel
-							Debris:AddItem(bladeGlow, 0.24)
+
+						if not targetRoot.Parent then
+							warn(string.format("[CombatDiag] Ataque de %s cancelado — Objetivo desapareció", demon.Name))
+							return
 						end
 
-						if atkType == "OverheadSlam" and alive and demon.Parent then
-							local slamPart = Instance.new("Part")
-							slamPart.Size = Vector3.new(4, 0.5, 4)
-							slamPart.CFrame = CFrame.new(root.Position + root.CFrame.LookVector * 5.0 - Vector3.new(0, 2.8, 0))
-							slamPart.Transparency = 1
-							slamPart.Anchored = true
-							slamPart.CanCollide = false
-							slamPart.CanQuery = false
-							slamPart.Parent = Workspace
-							local sparks = Instance.new("ParticleEmitter")
-							sparks.Color = ColorSequence.new(Color3.fromRGB(255, 185, 65), Color3.fromRGB(140, 110, 95))
-							sparks.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.2), NumberSequenceKeypoint.new(1, 0) })
-							sparks.Lifetime = NumberRange.new(0.35, 0.7)
-							sparks.Speed = NumberRange.new(10, 22)
-							sparks.SpreadAngle = Vector2.new(80, 80)
-							sparks.Rate = 0
-							sparks.Parent = slamPart
-							sparks:Emit(26)
-							Debris:AddItem(slamPart, 1.0)
-						end
+						local toTarget = (targetRoot.Position - root.Position) * Vector3.new(1, 0, 1)
+						local hitDist = toTarget.Magnitude
+						local hitReach = if isUnblockable
+							then 10.5
+							elseif atkType == "LungeThrust" then 11.2
+							else 9.8
+						local targetChar = targetRoot.Parent
+						local targetHum = targetChar and targetChar:FindFirstChildOfClass("Humanoid")
 
-						if alive and demon.Parent and targetRoot.Parent then
-							local stunCheck = demon:GetAttribute("StunUntil")
-							if type(stunCheck) == "number" and os.clock() < stunCheck then
-								continue
-							end
-							local toTarget = (targetRoot.Position - root.Position) * Vector3.new(1, 0, 1)
-							local hitDist = toTarget.Magnitude
-							local hitReach = if atkType == "LungeThrust" then (Config.Demon.AttackRange + 4.5) else (Config.Demon.AttackRange + 2.8)
-							local inFront = (hitDist < 2.2) or (hitDist > 0.01 and toTarget.Unit:Dot(root.CFrame.LookVector) >= 0.15)
-							local targetChar = targetRoot.Parent
-							local targetHum = targetChar and targetChar:FindFirstChildOfClass("Humanoid")
-							if targetHum and targetHum.Health > 0 and hitDist <= hitReach and inFront then
-								local finalDmg = math.round(attackDmg * dmgMult)
-								local killed = CombatService.ResolveIncomingEnemyHit(targetPlayer, demon, finalDmg)
-								if killed then
-									DemonAnimator.TriggerVictoryPose(demon, 1.8)
-									Remotes.Get("PlayerExecuted"):FireClient(targetPlayer, { Demon = demon })
-									task.wait(1.8)
-									continue
-								end
-							end
-
-							-- 2. Combo de 2 Golpes: si fue QuickSlash y no lo parrearon, suelta un revés 0.35s después
-							if atkType == "QuickSlash" and alive and demon.Parent and targetRoot.Parent then
-								-- Pausa de recuperación Souls (0.68s) para ventana clara de contraataque
-						task.wait(0.68)
-								local stun2 = demon:GetAttribute("StunUntil")
-								if alive and demon.Parent and targetRoot.Parent and not (type(stun2) == "number" and os.clock() < stun2) then
-									local look2 = Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z)
-									root.CFrame = CFrame.lookAt(root.Position, look2)
-									DemonAnimator.TriggerAttack(demon, "QuickSlash")
-									Remotes.Get("EnemyVFX"):FireAllClients({
-										Kind = "SlashArc",
-										CFrame = root.CFrame,
-										Style = "HorizontalLR",
-										Theme = "AyaHuma",
-										Scale = 1.18,
-									})
-									if (targetRoot.Position - root.Position).Magnitude <= (Config.Demon.AttackRange + 3.0) then
-										local killed2 = CombatService.ResolveIncomingEnemyHit(targetPlayer, demon, math.round(attackDmg * 0.95))
-										if killed2 then
-											DemonAnimator.TriggerVictoryPose(demon, 1.8)
-											Remotes.Get("PlayerExecuted"):FireClient(targetPlayer, { Demon = demon })
-											task.wait(1.8)
-										end
-									end
-								end
-							end
+						if not targetHum or targetHum.Health <= 0 then
+							warn(string.format("[CombatDiag] Ataque de %s cancelado — Jugador muerto", demon.Name))
+							return
 						end
-						-- Pausa de recuperación Souls (0.68s) para ventana clara de contraataque
-						task.wait(0.68)
-					else
-						-- Rodeo lateral táctico mientras recarga entre ataques
-						if now >= nextStrafeFlip then
-							nextStrafeFlip = now + 1.4
-							strafeSign = -strafeSign
-						end
-						local toP = (targetRoot.Position - root.Position) * Vector3.new(1, 0, 1)
-						if toP.Magnitude > 0.1 then
-							local rightVec = toP.Unit:Cross(Vector3.new(0, 1, 0))
-							humanoid.WalkSpeed = Config.Demon.WalkSpeed * 0.95
-							humanoid:MoveTo(root.Position + rightVec * (strafeSign * 7.5))
-						end
-						task.wait(0.22)
-					end
-				elseif dist <= 15.5 then
-					-- 1. Movimiento táctico (Strafe encorvado rodeando al jugador al acercarse a 14 studs)
-					if now >= nextStrafeFlip then
-						nextStrafeFlip = now + 1.5
-						strafeSign = -strafeSign
-					end
-					local toP = (targetRoot.Position - root.Position) * Vector3.new(1, 0, 1)
-					if toP.Magnitude > 0.1 then
-						local dir = toP.Unit
-						local rightVec = dir:Cross(Vector3.new(0, 1, 0))
-						humanoid.WalkSpeed = Config.Demon.ChaseSpeed * 0.92
-						humanoid:MoveTo(root.Position + (dir * 5.0 + rightVec * (strafeSign * 6.5)))
-					end
-					task.wait(0.24)
-				else
-					humanoid.WalkSpeed = Config.Demon.ChaseSpeed
-					local path = PathfindingService:CreatePath({
-						AgentRadius = 2.4,
-						AgentHeight = 10.0,
-						AgentCanJump = false,
-					})
-					local ok = pcall(function()
-						path:ComputeAsync(root.Position, targetRoot.Position)
-					end)
-					if ok and path.Status == Enum.PathStatus.Success then
-						local waypoints = path:GetWaypoints()
-						local nextWp = waypoints[2] or waypoints[1]
-						if nextWp then
-							humanoid:MoveTo(nextWp.Position)
+						if hitDist > hitReach then
+							warn(string.format("[CombatDiag] Ataque de %s cancelado — Fuera de rango (%.1f > %.1f)", demon.Name, hitDist, hitReach))
 						else
-							humanoid:MoveTo(targetRoot.Position)
+							local hasLOS, blocker = CombatService.HasLineOfSight(
+								root.Position + Vector3.new(0, 1.5, 0),
+								targetRoot.Position + Vector3.new(0, 1.5, 0),
+								{ demon, targetChar }
+							)
+							if not hasLOS then
+								warn(string.format("[CombatDiag] Ataque de %s cancelado — Bloqueado por: %s", demon.Name, blocker and blocker:GetFullName() or "Pared"))
+							else
+								local finalDmg = math.round(attackDmg * dmgMult)
+								local killed = CombatService.ResolveIncomingEnemyHit(targetPlayer, demon, finalDmg, isUnblockable)
+								if killed then
+									pcall(function() DemonAnimator.TriggerVictoryPose(demon, 1.6) end)
+									pcall(function() Remotes.Get("PlayerExecuted"):FireClient(targetPlayer, { Demon = demon }) end)
+									task.wait(1.6)
+									return
+								end
+							end
 						end
-					else
-						humanoid:MoveTo(targetRoot.Position)
+
+						-- FASE 3: Recuperación clara (0.56s..0.80s)
+						task.wait(recoverySec)
+					end)
+
+					-- Limpieza GARANTIZADA sin importar si hubo error o si el jugador escapó/murió
+					if telegraphHl and telegraphHl.Parent then
+						telegraphHl:Destroy()
 					end
-					task.wait(0.30)
+					isAttacking = false
+					humanoid.WalkSpeed = baseWalkSpeed
+					if root.Parent then
+						root.Anchored = false
+					end
+					if not okAtk then
+						warn(string.format("[CombatDiag] Excepción en ataque de %s: %s", demon.Name, tostring(errAtk)))
+					end
+				elseif dist <= MELEE_STOP_DIST then
+					-- En rango pero esperando cooldown: mirar al jugador sin alejarse del rango de ataque
+					local lookTarget = Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z)
+					root.CFrame = root.CFrame:Lerp(CFrame.lookAt(root.Position, lookTarget), 0.35)
+					humanoid:MoveTo(root.Position)
+					task.wait(0.14)
+				elseif dist <= 18.0 then
+					-- A menos de 18 studs con LOS directa: persecución fluida directa con Humanoid:MoveTo
+					humanoid.WalkSpeed = chaseSpeed
+					humanoid:MoveTo(targetRoot.Position)
+					task.wait(0.16)
+				else
+					moveSmartToward(targetRoot.Position, chaseSpeed)
+					task.wait(0.25)
 				end
 			else
-				humanoid.WalkSpeed = Config.Demon.WalkSpeed
-				local now = os.clock()
-				if now >= nextPatrol then
-					nextPatrol = now + math.random(3, 5)
-					local patrolTarget = homePos + Vector3.new(math.random(-10, 10), 0, math.random(-10, 10))
-					humanoid:MoveTo(patrolTarget)
+				-- Sin línea de visión o fuera de rango: regresa suavemente / patrulla y regenera vida
+				if combatEntered then
+					combatEntered = false
+					nextSummonTime = math.huge
 				end
-				task.wait(0.45)
+				if humanoid.Health > 0 and humanoid.Health < humanoid.MaxHealth then
+					humanoid.Health = math.min(humanoid.MaxHealth, humanoid.Health + humanoid.MaxHealth * 0.05)
+				end
+				if distHome > 16 then
+					moveSmartToward(homePos, baseWalkSpeed)
+					task.wait(0.40)
+				else
+					humanoid.WalkSpeed = baseWalkSpeed
+					local now = os.clock()
+					if now >= nextPatrol then
+						nextPatrol = now + math.random(3, 5)
+						local patrolTarget = homePos + Vector3.new(math.random(-8, 8), 0, math.random(-8, 8))
+						local toPat = (patrolTarget - root.Position) * Vector3.new(1, 0, 1)
+						if toPat.Magnitude > 0.5 and not hasWallAhead(root.Position, toPat.Unit, toPat.Magnitude, demon) then
+							humanoid:MoveTo(patrolTarget)
+						end
+					end
+					task.wait(0.40)
+				end
 			end
 		end
 	end)
@@ -876,25 +1410,75 @@ function EnemyService.SpawnPlazaDemons()
 	container.Name = "Enemies"
 	container.Parent = Workspace
 
-	local coordsSummary: { string } = {}
+	local aiOpts: DemonAIOpts = {
+		ZoneName = "Plaza",
+		LevelMin = 1,
+		LevelMax = 3,
+		AllowBellaAurora = false, -- ESTRICTO: Plaza Principal = 6 Aya Huma (Nvl 1..3), respawn 25s
+		SkipGroundRaycast = false,
+		RespawnFixed = 25,
+	}
+
+	local spawned = 0
 	for _, pt in ipairs(Config.Demon.SpawnPoints) do
-		local demon = buildDemonFromTemplate(pt, container)
-		local r = demon:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if r then
-			table.insert(coordsSummary, string.format("(%.1f, %.1f, %.1f)", r.Position.X, r.Position.Y, r.Position.Z))
-		end
-		runDemonAI(demon, pt, container)
+		local lvl = math.random(1, 3)
+		local demon = buildDemonFromTemplate(pt, container, {
+			ProfileKey = "AyaHuma",
+			Level = lvl,
+			SkipGroundRaycast = false,
+		})
+		runDemonAI(demon, pt, container, aiOpts)
+		spawned += 1
 	end
-	print(string.format("[EnemyService] Spawneados %d demonios en coordenadas: %s", #coordsSummary, table.concat(coordsSummary, " | ")))
+	print(string.format("[EnemyService] Plaza Principal: %d Aya Huma (Nvl 1–3 aleatorio, respawn 25s).", spawned))
 end
 
--- Horda de 8 Penitentes dentro de la Basílica (spawneados con Raycast sobre L1_Floor)
+-- Barreras invisibles FloorGuard (CollisionGroup "FloorGuard") que solo bloquean a "EnemyNPC" y nunca a jugadores ("Default")
+local function buildBasilicaFloorGuards(zone: Instance)
+	local oldGuards = zone:FindFirstChild("EnemyFloorGuards")
+	if oldGuards then
+		oldGuards:Destroy()
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "EnemyFloorGuards"
+	folder.Parent = zone
+
+	local function addGuard(name: string, pos: Vector3, size: Vector3)
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Size = size
+		p.CFrame = CFrame.new(pos)
+		p.Transparency = 1
+		p.Anchored = true
+		p.CanCollide = true
+		p.CanQuery = false
+		p.CanTouch = false
+		p.CastShadow = false
+		p.CollisionGroup = FLOOR_GUARD_GROUP
+		p.Parent = folder
+	end
+
+	-- Piso 2 (Y ~ 154.0): barandales interiores de Galerías Este, Oeste y Coro + topes de bajada de escaleras
+	addGuard("L2_Guard_EastRail", Vector3.new(2969.5, 160.0, -2.0), Vector3.new(1.5, 12.0, 238.0))
+	addGuard("L2_Guard_WestRail", Vector3.new(3030.5, 160.0, -2.0), Vector3.new(1.5, 12.0, 238.0))
+	addGuard("L2_Guard_ChoirRail", Vector3.new(3000.0, 160.0, -120.0), Vector3.new(64.0, 12.0, 1.5))
+
+	-- Piso 3 (Puente de Madera L3_RoofBridge, Y ~ 193.3): bordes laterales y extremos para impedir caídas
+	addGuard("L3_Guard_EastEdge", Vector3.new(2993.6, 199.3, -5.4), Vector3.new(1.5, 12.0, 248.0))
+	addGuard("L3_Guard_WestEdge", Vector3.new(3006.4, 199.3, -5.4), Vector3.new(1.5, 12.0, 248.0))
+	addGuard("L3_Guard_NorthEnd", Vector3.new(3000.0, 199.3, 114.0), Vector3.new(14.0, 12.0, 1.5))
+	addGuard("L3_Guard_SouthEnd", Vector3.new(3000.0, 199.3, -124.0), Vector3.new(14.0, 12.0, 1.5))
+end
+
+-- Interior de la Basílica (Pisos 1, 2 y 3): mezcla Aya Huma + Bella Aurora, ESTRICTO Nvl 10–20, Anti-Caída en Pisos 2 y 3
 function EnemyService.SpawnInteriorDemons()
 	local zone = Workspace:FindFirstChild("BasilicaInteriorChamber") or Workspace:FindFirstChild("BasilicaInteriorZone")
 	local interior = zone and zone:FindFirstChild("Basilica_Interior")
 	if not zone or not interior then
 		return
 	end
+
+	buildBasilicaFloorGuards(zone)
 
 	local oldInt = Workspace:FindFirstChild("InteriorEnemies")
 	if oldInt then
@@ -915,54 +1499,76 @@ function EnemyService.SpawnInteriorDemons()
 		originX, originY, originZ = fCF.Position.X, fCF.Position.Y + fSz.Y * 0.5, fCF.Position.Z
 	end
 
-	-- Raycast vertical directo contra L1_Floor dentro de la nave (sin chocar con bóvedas ni techos)
-	local function raycastInteriorFloor(x: number, z: number): number
+	local solidInteriorParts: { Instance } = {}
+	for _, desc in ipairs(interior:GetDescendants()) do
+		if desc:IsA("BasePart") and desc.CanCollide then
+			table.insert(solidInteriorParts, desc)
+		end
+	end
+
+	local function raycastFloorAt(x: number, startY: number, fallbackY: number, z: number): number
 		local params = RaycastParams.new()
 		params.FilterType = Enum.RaycastFilterType.Include
-		if fl then
-			params.FilterDescendantsInstances = { fl }
-		else
-			params.FilterDescendantsInstances = { interior }
-		end
-		local res = Workspace:Raycast(Vector3.new(x, originY + 14, z), Vector3.new(0, -32, 0), params)
-		return res and res.Position.Y or originY
+		params.FilterDescendantsInstances = if #solidInteriorParts > 0 then solidInteriorParts else { interior }
+		local res = Workspace:Raycast(Vector3.new(x, startY, z), Vector3.new(0, -24, 0), params)
+		return res and res.Position.Y or fallbackY
 	end
 
-	local specs = {
-		{ X = originX - 9, Z = originZ + 48, Opts = nil },
-		{ X = originX + 9, Z = originZ + 48, Opts = nil },
-		{ X = originX - 10, Z = originZ - 8, Opts = nil },
-		{ X = originX + 10, Z = originZ - 8, Opts = nil },
-		{ X = originX - 34, Z = originZ + 12, Opts = nil },
-		{ X = originX + 34, Z = originZ - 26, Opts = nil },
-		{
-			X = originX - 12,
-			Z = originZ - 64,
-			Opts = { DisplayName = "Guardián del Altar", MaxHealth = 280, CoinReward = 110 },
-		},
-		{
-			X = originX + 12,
-			Z = originZ - 64,
-			Opts = { DisplayName = "Guardián del Altar", MaxHealth = 280, CoinReward = 110 },
-		},
+	type InteriorSpec = { X: number, StartY: number, FallbackY: number, Z: number, FloorIndex: number?, Leash: number }
+	local specs: { InteriorSpec } = {
+		-- PISO 1 (Nave Principal + Sacristía + Sala de Reliquias)
+		{ X = originX - 9, StartY = originY + 10, FallbackY = originY, Z = originZ + 48, FloorIndex = nil, Leash = 48 },
+		{ X = originX + 9, StartY = originY + 10, FallbackY = originY, Z = originZ + 48, FloorIndex = nil, Leash = 48 },
+		{ X = originX - 10, StartY = originY + 10, FallbackY = originY, Z = originZ - 10, FloorIndex = nil, Leash = 48 },
+		{ X = originX + 10, StartY = originY + 10, FallbackY = originY, Z = originZ - 10, FloorIndex = nil, Leash = 48 },
+		{ X = originX - 34, StartY = originY + 10, FallbackY = originY, Z = originZ + 12, FloorIndex = nil, Leash = 40 }, -- Sacristía
+		{ X = originX + 34, StartY = originY + 10, FallbackY = originY, Z = originZ - 26, FloorIndex = nil, Leash = 40 }, -- Sala de Reliquias
+
+		-- PISO 2 (Galerías laterales, coro y habitaciones superiores, Y ~ 153.93, protegidos con FloorGuard + Anti-Caída)
+		{ X = 2956.0, StartY = 162.0, FallbackY = 153.93, Z = 52.0, FloorIndex = 2, Leash = 36 },
+		{ X = 2956.0, StartY = 162.0, FallbackY = 153.93, Z = -25.0, FloorIndex = 2, Leash = 36 },
+		{ X = 3044.0, StartY = 162.0, FallbackY = 153.93, Z = 0.0, FloorIndex = 2, Leash = 36 },
+		{ X = 2978.0, StartY = 162.0, FallbackY = 153.93, Z = -134.0, FloorIndex = 2, Leash = 34 }, -- Coro Piso 2
+		{ X = 2915.0, StartY = 162.0, FallbackY = 153.93, Z = 82.0, FloorIndex = 2, Leash = 30 }, -- Sala Noreste Piso 2
+		{ X = 3085.0, StartY = 162.0, FallbackY = 153.93, Z = 82.0, FloorIndex = 2, Leash = 30 }, -- Sala Noroeste Piso 2
+
+		-- PISO 3 (Puente de Madera L3_RoofBridge, Y ~ 193.21, 3 enemigos bien espaciados)
+		{ X = 3000.0, StartY = 200.0, FallbackY = 193.21, Z = -65.0, FloorIndex = 3, Leash = 34 },
+		{ X = 3000.0, StartY = 200.0, FallbackY = 193.21, Z = 0.0, FloorIndex = 3, Leash = 34 },
+		{ X = 3000.0, StartY = 200.0, FallbackY = 193.21, Z = 65.0, FloorIndex = 3, Leash = 34 },
 	}
 
-	for _, sp in ipairs(specs) do
-		local gy = raycastInteriorFloor(sp.X, sp.Z)
+	local countAya, countBella = 0, 0
+	for idx, sp in ipairs(specs) do
+		local gy = raycastFloorAt(sp.X, sp.StartY, sp.FallbackY, sp.Z)
 		local pos = Vector3.new(sp.X, gy, sp.Z)
-		local mergedOpts = {
-			DisplayName = sp.Opts and sp.Opts.DisplayName or nil,
-			MaxHealth = sp.Opts and sp.Opts.MaxHealth or nil,
-			CoinReward = sp.Opts and sp.Opts.CoinReward or nil,
+		if isInsideBossChamber(pos) then
+			continue
+		end
+		local profileKey: "AyaHuma" | "BellaAurora" = if (idx % 2 == 1) then "AyaHuma" else "BellaAurora"
+		local lvl = math.random(10, 20)
+		if profileKey == "BellaAurora" then countBella += 1 else countAya += 1 end
+
+		local aiOpts: DemonAIOpts = {
+			ZoneName = if sp.FloorIndex then ("BasilicaInterior_P" .. tostring(sp.FloorIndex)) else "BasilicaInterior",
+			LeashRadius = sp.Leash,
+			LevelMin = 10,
+			LevelMax = 20,
+			AllowBellaAurora = true,
 			SkipGroundRaycast = true,
+			FloorIndex = sp.FloorIndex,
 		}
-		local demon = buildDemonFromTemplate(pos, container, mergedOpts)
-		runDemonAI(demon, pos, container)
+		local demon = buildDemonFromTemplate(pos, container, {
+			ProfileKey = profileKey,
+			Level = lvl,
+			SkipGroundRaycast = true,
+		})
+		runDemonAI(demon, pos, container, aiOpts)
 	end
-	print(string.format("[EnemyService] Horda interior activa: %d Penitentes (Raycast sobre L1_Floor, incl. 2 Guardianes del Altar).", #specs))
+	print(string.format("[EnemyService] Interior Basílica (Pisos 1–3) activo: %d Aya Huma + %d Bella Aurora (Nvl 10–20 estricto + FloorGuard).", countAya, countBella))
 end
 
--- Zona independiente "Catacombs": 8 Penitentes de las Catacumbas (+40% HP, +25% daño, 2x monedas, leash 35 studs)
+-- Catacumbas: mezcla controlada Aya Huma (~50%) + Bella Aurora (~50%), ESTRICTO Nvl 10..20, validados con PathfindingService
 function EnemyService.SpawnCatacombsDemons()
 	local catChamber = Workspace:FindFirstChild("CatacombsChamber")
 	local spawnsFolder = catChamber and catChamber:FindFirstChild("CatacombsEnemySpawns")
@@ -978,37 +1584,58 @@ function EnemyService.SpawnCatacombsDemons()
 	container.Name = "CatacombsEnemies"
 	container.Parent = Workspace
 
-	local catHP = math.round(Config.Demon.MaxHealth * 1.40)
-	local catDmg = math.round(Config.Demon.AttackDamage * 1.25)
-	local catCoins = Config.Demon.CoinReward * 2
+	local entranceMarker = catChamber:FindFirstChild("CatacombsEntranceSpawn", true) :: BasePart?
+	local entrancePos = if entranceMarker then entranceMarker.Position else Vector3.new(6000, 121.0, 21.0)
 
-	local spawned = 0
+	local aiOpts: DemonAIOpts = {
+		LeashRadius = 50,
+		ZoneName = "Catacombs",
+		LevelMin = 10,
+		LevelMax = 20,
+		AllowBellaAurora = true,
+		SkipGroundRaycast = true,
+	}
+
+	local countAya, countBella, skippedWall = 0, 0, 0
+	local spawnIdx = 0
 	for _, marker in ipairs(spawnsFolder:GetChildren()) do
 		if marker:IsA("BasePart") then
 			local pos = marker.Position
-			local buildOpts = {
-				DisplayName = "Aya Huma de las Catacumbas",
-				MaxHealth = catHP,
-				CoinReward = catCoins,
+			if isInsideBossChamber(pos) then
+				continue
+			end
+			-- Validación obligatoria con PathfindingService desde la entrada: descarta cualquier spawn atrapado tras pared
+			local testPath = PathfindingService:CreatePath({
+				AgentRadius = 2.0,
+				AgentHeight = 6.0,
+				AgentCanJump = false,
+			})
+			local okPath = pcall(function()
+				testPath:ComputeAsync(entrancePos, pos)
+			end)
+			if not okPath or testPath.Status ~= Enum.PathStatus.Success then
+				skippedWall += 1
+				warn(string.format("[EnemyService] Spawn de Catacumbas '%s' omitido por Pathfinding bloqueado (%s).", marker.Name, tostring(testPath.Status)))
+				continue
+			end
+
+			spawnIdx += 1
+			local profileKey: "AyaHuma" | "BellaAurora" = if (spawnIdx % 2 == 1) then "AyaHuma" else "BellaAurora"
+			local lvl = math.random(10, 20)
+			if profileKey == "BellaAurora" then countBella += 1 else countAya += 1 end
+			local demon = buildDemonFromTemplate(pos, container, {
+				ProfileKey = profileKey,
+				Level = lvl,
 				SkipGroundRaycast = true,
-				TemplateName = "AyaHuma",
-			}
-			local aiOpts: DemonAIOpts = {
-				AttackDamage = catDmg,
-				LeashRadius = 35,
-				ZoneName = "Catacombs",
-				RespawnOpts = buildOpts,
-			}
-			local demon = buildDemonFromTemplate(pos, container, buildOpts)
+			})
 			runDemonAI(demon, pos, container, aiOpts)
-			spawned += 1
 		end
 	end
 
-	print(string.format("[EnemyService] Zona Catacombs activa: %d Penitentes de las Catacumbas (HP=%d, Dmg=%d, Coins=%d, Leash=35).", spawned, catHP, catDmg, catCoins))
+	print(string.format("[EnemyService] Catacumbas activas: %d Aya Huma + %d Bella Aurora (Nvl 10–20 estricto, omitidos por pared: %d).", countAya, countBella, skippedWall))
 end
 
--- Zona Centro Histórico (3 cuadras de combate entre la Basílica y la Gran Plaza Redonda)
+-- Centro Histórico (calles exteriores): SOLO Aya Huma (Nvl 1..8) respetando regla exterior
 function EnemyService.SpawnCityDemons()
 	local ch = Workspace:FindFirstChild("CentroHistorico")
 	local spawnsFolder = ch and ch:FindFirstChild("CityEnemySpawns")
@@ -1024,30 +1651,55 @@ function EnemyService.SpawnCityDemons()
 	container.Name = "CentroHistoricoEnemies"
 	container.Parent = Workspace
 
+	local aiOpts: DemonAIOpts = {
+		LeashRadius = 56,
+		ZoneName = "CentroHistorico",
+		LevelMin = 1,
+		LevelMax = 8,
+		AllowBellaAurora = false,
+		SkipGroundRaycast = false,
+	}
+
 	local spawned = 0
 	for _, marker in ipairs(spawnsFolder:GetChildren()) do
 		if marker:IsA("BasePart") and marker:GetAttribute("EnemyType") == "AyaHuma" then
 			local pos = marker.Position
-			local buildOpts = {
-				DisplayName = "Aya Huma del Centro Histórico",
-				MaxHealth = math.round(Config.Demon.MaxHealth * 1.15),
-				CoinReward = math.round(Config.Demon.CoinReward * 1.25),
+			local lvl = math.random(1, 8)
+			local demon = buildDemonFromTemplate(pos, container, {
+				ProfileKey = "AyaHuma",
+				Level = lvl,
 				SkipGroundRaycast = false,
-				TemplateName = "AyaHuma",
-			}
-			local aiOpts: DemonAIOpts = {
-				AttackDamage = math.round(Config.Demon.AttackDamage * 1.10),
-				LeashRadius = 56,
-				ZoneName = "CentroHistorico",
-				RespawnOpts = buildOpts,
-			}
-			local demon = buildDemonFromTemplate(pos, container, buildOpts)
+			})
 			runDemonAI(demon, pos, container, aiOpts)
 			spawned += 1
 		end
 	end
 
-	print(string.format("[EnemyService] Centro Histórico activo: %d Aya Huma patrullando las 3 cuadras de combate.", spawned))
+	print(string.format("[EnemyService] Centro Histórico activo: %d Aya Huma (Nvl 1–8 aleatorio).", spawned))
+end
+
+-- Modo Showcase: invoca 2 esqueletos de demostración junto a una Bella Aurora (sin loot/XP, se limpian al salir)
+function EnemyService.SpawnShowcaseSkeletons(owner: Model): { Model }
+	local out: { Model } = {}
+	local root = owner:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local container = owner.Parent
+	if not root or not container or not container:IsA("Folder") then
+		return out
+	end
+	local hum = owner:FindFirstChildOfClass("Humanoid")
+	local maxHP = if hum then hum.MaxHealth else 300
+	local dmg = tonumber(owner:GetAttribute("EnemyDamage")) or 20
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+	rp.FilterDescendantsInstances = { owner }
+	for side = -1, 1, 2 do
+		local want = root.Position + root.CFrame.RightVector * (side * 4.5) + root.CFrame.LookVector * 1.5
+		local hit = Workspace:Raycast(want + Vector3.new(0, 3, 0), Vector3.new(0, -24, 0), rp)
+		local gy = if hit then hit.Position.Y else root.Position.Y - 4
+		local sk = spawnAuroraSkeleton(owner, Vector3.new(want.X, gy, want.Z), container, maxHP, dmg, nil, gy)
+		table.insert(out, sk)
+	end
+	return out
 end
 
 -- Hook listo para conectar al Jefe Gigante de las Catacumbas sobre Workspace.CatacombsChamber.BossSpawnPoint

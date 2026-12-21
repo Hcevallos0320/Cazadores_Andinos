@@ -13,6 +13,7 @@ local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 
 local ProgressionService = {}
@@ -46,15 +47,23 @@ type PlayerProg = {
 }
 
 local SKILL_META: { [SkillKey]: { Name: string, BaseCost: number, StaminaCost: number, BaseCooldown: number } } = {
-	Q = { Name = "Tajo del Cóndor", BaseCost = 100, StaminaCost = 22, BaseCooldown = 5.5 },
-	E = { Name = "Golpe Sísmico Andino", BaseCost = 150, StaminaCost = 28, BaseCooldown = 8.0 },
-	R = { Name = "Furia del Volcán", BaseCost = 200, StaminaCost = 25, BaseCooldown = 16.0 },
+	Q = { Name = "Tajo del Cóndor", BaseCost = 400, StaminaCost = 22, BaseCooldown = 5.5 },
+	E = { Name = "Golpe Sísmico Andino", BaseCost = 750, StaminaCost = 28, BaseCooldown = 8.0 },
+	R = { Name = "Furia del Volcán", BaseCost = 1200, StaminaCost = 25, BaseCooldown = 16.0 },
 }
 
 local dataByPlayer: { [Player]: PlayerProg } = {}
 
 local function xpRequired(level: number): number
-	return math.floor(100 * (level ^ 1.35) + 0.5)
+	return CombatBalanceConfig.ComputeXPRequired(level)
+end
+
+function ProgressionService.GetSkillNextCoinCost(key: SkillKey, curLvl: number): number
+	local meta = SKILL_META[key]
+	if curLvl <= 0 then
+		return meta.BaseCost
+	end
+	return math.floor(meta.BaseCost * (1 + 0.55 * curLvl))
 end
 
 local function computeMaxHP(player: Player, prog: PlayerProg): number
@@ -106,6 +115,9 @@ local function syncToClient(player: Player, prog: PlayerProg, extra: { [string]:
 	player:SetAttribute("Stamina", math.floor(prog.Stamina))
 	player:SetAttribute("MaxStamina", prog.MaxStamina)
 	player:SetAttribute("DefenseReduction", ProgressionService.GetDefenseReduction(player))
+	player:SetAttribute("SkillLevel_Q", prog.Skills.Q)
+	player:SetAttribute("SkillLevel_E", prog.Skills.E)
+	player:SetAttribute("SkillLevel_R", prog.Skills.R)
 	Remotes.Get("ProgressionUpdate"):FireClient(player, payload)
 end
 
@@ -292,7 +304,7 @@ function ProgressionService.GetDefenseReduction(player: Player): number
 	local statDef = if prog then prog.Stats.Defense * 0.025 else 0
 	local armorDefAttr = player:GetAttribute("ArmorDefenseBonus")
 	local armorDef = if type(armorDefAttr) == "number" and armorDefAttr > 0 then armorDefAttr else 0
-	return math.min(0.65, statDef + armorDef)
+	return math.min(0.55, statDef + armorDef)
 end
 
 function ProgressionService.ConsumeStamina(player: Player, amount: number): boolean
@@ -371,13 +383,14 @@ function ProgressionService.BuyOrUpgradeSkill(player: Player, rawKey: unknown, u
 	end
 
 	local nextLvl = curLvl + 1
-	local coinCost = if curLvl == 0 then meta.BaseCost else (nextLvl * 100)
+	local coinCost = ProgressionService.GetSkillNextCoinCost(key, curLvl)
 
-	if useStatPoint and curLvl >= 1 then
-		if prog.StatPoints < 1 then
-			return false, "Necesitas 1 Punto de Mejora."
+	if useStatPoint then
+		local ptsNeeded = if curLvl == 0 then 2 else 1
+		if prog.StatPoints < ptsNeeded then
+			return false, string.format("Necesitas %d %s.", ptsNeeded, if ptsNeeded == 1 then "Punto de Mejora" else "Puntos de Mejora")
 		end
-		prog.StatPoints -= 1
+		prog.StatPoints -= ptsNeeded
 	else
 		if not GameLoop.SpendCoins(player, coinCost) then
 			return false, string.format("Necesitas %d monedas para %s (Nvl %d).", coinCost, meta.Name, nextLvl)
@@ -385,6 +398,19 @@ function ProgressionService.BuyOrUpgradeSkill(player: Player, rawKey: unknown, u
 	end
 
 	prog.Skills[key] = nextLvl
+	-- Sincronizar también en SessionData de DataStoreManager para persistencia inmediata
+	local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
+	local getFn = api and api:FindFirstChild("GetData")
+	if getFn and getFn:IsA("BindableFunction") then
+		local data = getFn:Invoke(player)
+		if type(data) == "table" then
+			if type(data.Skills) ~= "table" then
+				data.Skills = { Q = 0, E = 0, R = 0 }
+			end
+			data.Skills[key] = nextLvl
+			data.StatPoints = prog.StatPoints
+		end
+	end
 	syncToClient(player, prog)
 	local msg = if curLvl == 0
 		then string.format("¡Desbloqueaste [%s] %s (Nvl 1)!", key, meta.Name)

@@ -22,6 +22,9 @@ local PlayerDataService = require(script.Parent:WaitForChild("Services"):WaitFor
 local IncaGuardianService = require(script.Parent:WaitForChild("Services"):WaitForChild("IncaGuardianService"))
 local DoorDialogueService = require(script.Parent:WaitForChild("Services"):WaitForChild("DoorDialogueService"))
 local ChimborazoGuardianService = require(script.Parent:WaitForChild("Services"):WaitForChild("ChimborazoGuardianService"))
+local EnemyRewardService = require(script.Parent:WaitForChild("Services"):WaitForChild("EnemyRewardService"))
+local ForgeService = require(script.Parent:WaitForChild("Services"):WaitForChild("ForgeService"))
+local ShowcaseService = require(script.Parent:WaitForChild("Services"):WaitForChild("ShowcaseService"))
 
 print("=== [Cazadores Andinos] Iniciando Escena Base Blindada ===")
 
@@ -47,11 +50,13 @@ safeRun("LanternPlacer.PlacePlazaLanterns", LanternPlacer.PlacePlazaLanterns)
 -- 4. Inicializar mercaderes en Workspace.Vendors (ProximityPrompt + tiendas + pociones)
 safeRun("VendorService.Init", VendorService.Init)
 
--- 5. Inicializar combate con HunterSword
-CombatService.SetOnEnemyDamaged(function(player: Player, enemyModel: Model)
+-- 5. Inicializar combate con HunterSword + registro de contribución de daño (>= 15%)
+CombatService.SetOnEnemyDamaged(function(player: Player, enemyModel: Model, damage: number)
 	EnemyService.RegisterDamageSource(player, enemyModel)
+	EnemyRewardService.RecordDamage(enemyModel, player, damage)
 end)
 safeRun("CombatService.Init", CombatService.Init)
+safeRun("ForgeService.Init", ForgeService.Init)
 
 -- 6. Spawnear 4 Penitentes en Zona 2 (Plaza) + 8 en Interior de la Basílica + 8 en Catacumbas + Portales
 safeRun("EnemyService.SpawnPlazaDemons", EnemyService.SpawnPlazaDemons)
@@ -66,6 +71,7 @@ safeRun("EliteEnemyService.Init", EliteEnemyService.Init)
 safeRun("IncaGuardianService.Init", IncaGuardianService.Init)
 safeRun("ChimborazoGuardianService.Init", ChimborazoGuardianService.Init)
 safeRun("QuestService.Init", QuestService.Init)
+safeRun("ShowcaseService.Init", ShowcaseService.Init)
 safeRun("DoorDialogueService.Init", DoorDialogueService.Init)
 safeRun("PlayerDataService.Init", PlayerDataService.Init)
 safeRun("BasilicaPortalService.Init", BasilicaPortalService.Init)

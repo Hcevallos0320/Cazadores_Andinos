@@ -93,37 +93,177 @@ function EnemyVFXController.AttachSwingTrail(part: BasePart?, theme: string?, du
 	end
 end
 
--- 2. Destello de anticipación (Telegraphing): PointLight breve + partículas convergentes + sonido de advertencia
-function EnemyVFXController.PlayTelegraphFlash(pos: Vector3, theme: string?)
-	local pal = getPalette(theme)
-	local node = makeAnchor(pos, 0.75)
+-- 2. Destello de anticipación estilo RPG (Telegraphing):
+--    - "Parryable" (default): Diamante/estrella Amarillo-Blanco brillante + sonido metálico agudo (bloqueable y parryable)
+--    - "Heavy" (imbloqueable): Diamante/estrella Rojo intenso + alerta grave (exige esquivar con Dash)
+function EnemyVFXController.PlayTelegraphFlash(pos: Vector3, theme: string?, attackKind: string?, duration: number?)
+	local isHeavy = (attackKind == "Heavy" or attackKind == "Unblockable")
+	local dur = math.clamp(duration or 0.50, 0.35, 1.1)
+	local flashColor = if isHeavy then Color3.fromRGB(255, 34, 48) else Color3.fromRGB(255, 232, 118)
+	local coreColor = if isHeavy then Color3.fromRGB(255, 145, 145) else Color3.fromRGB(255, 255, 245)
+	local node = makeAnchor(pos, dur + 0.35)
 
 	local warnSfx = Instance.new("Sound")
 	warnSfx.SoundId = "rbxassetid://12222030"
-	warnSfx.Volume = 0.55
-	warnSfx.PlaybackSpeed = 1.65
-	warnSfx.RollOffMaxDistance = 48
+	warnSfx.Volume = if isHeavy then 0.72 else 0.58
+	warnSfx.PlaybackSpeed = if isHeavy then 1.12 else 1.78
+	warnSfx.RollOffMaxDistance = 58
 	warnSfx.Parent = node
 	warnSfx:Play()
 
 	local pl = Instance.new("PointLight")
-	pl.Color = pal.Primary
-	pl.Brightness = 4.6
-	pl.Range = 22
+	pl.Color = flashColor
+	pl.Brightness = if isHeavy then 5.8 else 4.6
+	pl.Range = 24
 	pl.Shadows = false
 	pl.Parent = node
-	TweenService:Create(pl, TweenInfo.new(0.45), { Brightness = 0 }):Play()
+	TweenService:Create(pl, TweenInfo.new(dur), { Brightness = 0 }):Play()
+
+	-- Indicador brillante tipo diamante/estrella estilo Deepwoken / Action-RPG
+	local bb = Instance.new("BillboardGui")
+	bb.Size = UDim2.new(0, 72, 0, 72)
+	bb.AlwaysOnTop = true
+	bb.MaxDistance = 95
+	bb.Parent = node
+
+	local outer = Instance.new("Frame")
+	outer.AnchorPoint = Vector2.new(0.5, 0.5)
+	outer.Position = UDim2.fromScale(0.5, 0.5)
+	outer.Size = UDim2.new(0, 12, 0, 12)
+	outer.Rotation = 45
+	outer.BackgroundColor3 = flashColor
+	outer.BackgroundTransparency = 0.08
+	outer.BorderSizePixel = 0
+	outer.Parent = bb
+
+	local oStroke = Instance.new("UIStroke")
+	oStroke.Color = coreColor
+	oStroke.Thickness = 2.6
+	oStroke.Parent = outer
+
+	local horiz = Instance.new("Frame")
+	horiz.AnchorPoint = Vector2.new(0.5, 0.5)
+	horiz.Position = UDim2.fromScale(0.5, 0.5)
+	horiz.Size = UDim2.new(0, 8, 0, 4)
+	horiz.BackgroundColor3 = coreColor
+	horiz.BorderSizePixel = 0
+	horiz.Parent = bb
+	Instance.new("UICorner", horiz).CornerRadius = UDim.new(1, 0)
+
+	local vert = Instance.new("Frame")
+	vert.AnchorPoint = Vector2.new(0.5, 0.5)
+	vert.Position = UDim2.fromScale(0.5, 0.5)
+	vert.Size = UDim2.new(0, 4, 0, 8)
+	vert.BackgroundColor3 = coreColor
+	vert.BorderSizePixel = 0
+	vert.Parent = bb
+	Instance.new("UICorner", vert).CornerRadius = UDim.new(1, 0)
+
+	local targetSz = if isHeavy then 36 else 28
+	TweenService:Create(outer, TweenInfo.new(dur * 0.55, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+		Size = UDim2.new(0, targetSz, 0, targetSz),
+		Rotation = 135,
+	}):Play()
+	TweenService:Create(horiz, TweenInfo.new(dur * 0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = UDim2.new(0, targetSz * 1.9, 0, 4),
+	}):Play()
+	TweenService:Create(vert, TweenInfo.new(dur * 0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = UDim2.new(0, 4, 0, targetSz * 1.9),
+	}):Play()
+
+	task.delay(dur * 0.62, function()
+		if bb.Parent then
+			TweenService:Create(outer, TweenInfo.new(dur * 0.38), { BackgroundTransparency = 1, Size = UDim2.new(0, targetSz * 1.35, 0, targetSz * 1.35) }):Play()
+			TweenService:Create(oStroke, TweenInfo.new(dur * 0.38), { Transparency = 1 }):Play()
+			TweenService:Create(horiz, TweenInfo.new(dur * 0.38), { BackgroundTransparency = 1 }):Play()
+			TweenService:Create(vert, TweenInfo.new(dur * 0.38), { BackgroundTransparency = 1 }):Play()
+		end
+	end)
 
 	local pe = Instance.new("ParticleEmitter")
-	pe.Color = ColorSequence.new(pal.Primary, Color3.fromRGB(255, 250, 220))
-	pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.0), NumberSequenceKeypoint.new(1, 0) })
-	pe.Lifetime = NumberRange.new(0.24, 0.42)
+	pe.Color = ColorSequence.new(flashColor, coreColor)
+	pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.9), NumberSequenceKeypoint.new(1, 0) })
+	pe.Lifetime = NumberRange.new(0.22, 0.38)
 	pe.Speed = NumberRange.new(8, 16)
 	pe.SpreadAngle = Vector2.new(180, 180)
 	pe.LightEmission = 1.0
 	pe.Rate = 0
 	pe.Parent = node
-	pe:Emit(16)
+	pe:Emit(if isHeavy then 22 else 14)
+end
+
+-- 2A. Telegrafiado de Área en el Suelo (círculo rojo translúcido que se llena durante el windup antes de detonar)
+function EnemyVFXController.PlayGroundTelegraph(pos: Vector3, radius: number, duration: number, colorOverride: Color3?)
+	local dur = math.clamp(duration or 0.65, 0.25, 2.0)
+	local diam = math.max(3, radius * 2)
+	local col = colorOverride or Color3.fromRGB(235, 32, 42)
+
+	-- Borde exterior translúcido indicando el alcance real
+	local outer = Instance.new("Part")
+	outer.Name = "AoETelegraphOuter"
+	outer.Shape = Enum.PartType.Cylinder
+	outer.Size = Vector3.new(0.18, diam, diam)
+	outer.CFrame = CFrame.new(pos) * CFrame.Angles(0, 0, math.rad(90))
+	outer.Color = col
+	outer.Material = Enum.Material.Neon
+	outer.Transparency = 0.72
+	outer.Anchored = true
+	outer.CanCollide = false
+	outer.CanQuery = false
+	outer.CastShadow = false
+	outer.Parent = Workspace
+
+	-- Disco interior que se expande de 0% a 100% durante el windup
+	local inner = Instance.new("Part")
+	inner.Name = "AoETelegraphFill"
+	inner.Shape = Enum.PartType.Cylinder
+	inner.Size = Vector3.new(0.24, 0.6, 0.6)
+	inner.CFrame = CFrame.new(pos + Vector3.new(0, 0.04, 0)) * CFrame.Angles(0, 0, math.rad(90))
+	inner.Color = col
+	inner.Material = Enum.Material.Neon
+	inner.Transparency = 0.42
+	inner.Anchored = true
+	inner.CanCollide = false
+	inner.CanQuery = false
+	inner.CastShadow = false
+	inner.Parent = Workspace
+
+	TweenService:Create(inner, TweenInfo.new(dur, Enum.EasingStyle.Linear), {
+		Size = Vector3.new(0.24, diam, diam),
+		Transparency = 0.16,
+	}):Play()
+
+	Debris:AddItem(outer, dur + 0.08)
+	Debris:AddItem(inner, dur + 0.08)
+end
+
+-- 2B. Aura oscura/morada de invocación (Bella Aurora — 1.0s windup)
+function EnemyVFXController.PlaySummonAura(pos: Vector3, duration: number?)
+	local dur = duration or 1.0
+	EnemyVFXController.PlayGroundTelegraph(pos, 7.5, dur, Color3.fromRGB(148, 48, 232))
+
+	local node = makeAnchor(pos + Vector3.new(0, 1.0, 0), dur + 0.6)
+	local sfx = Instance.new("Sound")
+	sfx.SoundId = "rbxassetid://9112775175"
+	sfx.Volume = 0.65
+	sfx.PlaybackSpeed = 1.45
+	sfx.RollOffMaxDistance = 55
+	sfx.Parent = node
+	sfx:Play()
+
+	local pe = Instance.new("ParticleEmitter")
+	pe.Color = ColorSequence.new(Color3.fromRGB(165, 65, 255), Color3.fromRGB(75, 245, 145))
+	pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.1), NumberSequenceKeypoint.new(1, 0) })
+	pe.Lifetime = NumberRange.new(0.55, 0.95)
+	pe.Speed = NumberRange.new(4, 10)
+	pe.Acceleration = Vector3.new(0, 10, 0)
+	pe.SpreadAngle = Vector2.new(40, 40)
+	pe.LightEmission = 0.9
+	pe.Rate = 32
+	pe.Parent = node
+	task.delay(dur, function()
+		if pe.Parent then pe.Enabled = false end
+	end)
 end
 
 -- 2B. Arco de Corte 3D de NPC (SlashVFX oscuro/rojo en el instante real del golpe)
@@ -239,7 +379,11 @@ function EnemyVFXController.Init()
 		elseif kind == "SlashArc" and typeof(payload.CFrame) == "CFrame" then
 			EnemyVFXController.PlaySlashArc(payload.CFrame, payload.Style, theme, tonumber(payload.Scale))
 		elseif kind == "Telegraph" and typeof(payload.Position) == "Vector3" then
-			EnemyVFXController.PlayTelegraphFlash(payload.Position, theme)
+			EnemyVFXController.PlayTelegraphFlash(payload.Position, theme, payload.AttackKind, tonumber(payload.Duration))
+		elseif kind == "GroundTelegraph" and typeof(payload.Position) == "Vector3" then
+			EnemyVFXController.PlayGroundTelegraph(payload.Position, tonumber(payload.Radius) or 10, tonumber(payload.Duration) or 0.65, payload.Color)
+		elseif kind == "SummonAura" and typeof(payload.Position) == "Vector3" then
+			EnemyVFXController.PlaySummonAura(payload.Position, tonumber(payload.Duration) or 1.0)
 		elseif kind == "GroundWave" and typeof(payload.Position) == "Vector3" then
 			EnemyVFXController.PlayGroundWave(payload.Position, tonumber(payload.Radius) or 14, theme)
 		elseif kind == "DeathAshes" and typeof(payload.Position) == "Vector3" then

@@ -10,21 +10,27 @@ local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
+local OverheadHealthBar = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("OverheadHealthBar"))
 local CombatService = require(script.Parent.Parent:WaitForChild("CombatService"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 local ProgressionService = require(script.Parent:WaitForChild("ProgressionService"))
+local EnemyRewardService = require(script.Parent:WaitForChild("EnemyRewardService"))
 
 local BossService = {}
 
-local BOSS_NAME = "IWIA — SEÑOR DEL ABISMO"
-local MAX_HP = 3000
-local PHASE2_HP = 1500
-local WAKE_RADIUS = 38
+local BOSS_STATS = CombatBalanceConfig.ComputeEnemyStats("JefeCatacumbas", 25)
+local BOSS_NAME = BOSS_STATS.Profile.DisplayName
+local FIXED_LEVEL = BOSS_STATS.Level
+local MAX_HP = BOSS_STATS.MaxHP
+local PHASE2_HP = math.floor(MAX_HP * (BOSS_STATS.Profile.RageThreshold or 0.50))
+local BASE_DMG = BOSS_STATS.Damage
+local INTRO_DURATION = 1.3
 local ARENA_LEASH_RADIUS = 135
 local BOSS_TARGET_HEIGHT = 18.5 -- 5.40 m colosal (~3.4x jugador, encaja exacto en asiento BossArena_Throne3)
-local COIN_REWARD = 1000
-local WALK_SPEED_P1 = 16.5
-local WALK_SPEED_P2 = 18.0
+local COIN_REWARD = BOSS_STATS.Coins
+local WALK_SPEED_P1 = BOSS_STATS.Profile.WalkSpeed
+local WALK_SPEED_P2 = BOSS_STATS.Profile.ChaseSpeed
 
 type BossState = "Seated" | "Waking" | "Combat" | "Dead"
 type AttackKind = "None" | "ColossalSweep" | "VerticalSlam" | "AbyssPillars" | "ArcaneProjectiles" | "ColossalCombo" | "RangedPunish"
@@ -39,6 +45,8 @@ type BossRig = {
 	Model: Model,
 	Root: BasePart,
 	Humanoid: Humanoid,
+	OverheadBar: BillboardGui?,
+	ArenaZone: BasePart,
 	HaloLight: PointLight?,
 	ArcaneLights: { PointLight },
 	Joints: { [string]: JointEntry },
@@ -89,29 +97,64 @@ local function lerpJoint(j: JointEntry?, target: CFrame, alpha: number)
 	end
 end
 
-local function broadcastHUD(payload: { [string]: any }, origin: Vector3)
+local function isPointInZone(pos: Vector3, zone: BasePart): boolean
+	local localPos = zone.CFrame:PointToObjectSpace(pos)
+	local half = zone.Size * 0.5
+	return math.abs(localPos.X) <= half.X
+		and math.abs(localPos.Y) <= half.Y
+		and math.abs(localPos.Z) <= half.Z
+end
+
+local function ensureBossArenaZone(cc: Instance, bfloor: BasePart?, combatStartPos: Vector3, floorY: number): BasePart
+	local existing = cc:FindFirstChild("BossArenaZone")
+	if existing and existing:IsA("BasePart") then
+		return existing
+	end
+	local zone = Instance.new("Part")
+	zone.Name = "BossArenaZone"
+	zone.Anchored = true
+	zone.CanCollide = false
+	zone.CanQuery = false
+	zone.CanTouch = false
+	zone.Transparency = 1
+	zone.CastShadow = false
+	if bfloor then
+		-- Recorte interior de 10 studs en los bordes para que NUNCA se active desde afuera del arco o galería del riachuelo
+		local szX = math.max(30, bfloor.Size.X - 10)
+		local szZ = math.max(30, bfloor.Size.Z - 14)
+		zone.Size = Vector3.new(szX, 46, szZ)
+		zone.CFrame = CFrame.new(bfloor.Position.X, floorY + 23, bfloor.Position.Z + 2)
+	else
+		zone.Size = Vector3.new(72, 46, 72)
+		zone.CFrame = CFrame.new(combatStartPos.X, floorY + 23, combatStartPos.Z + 4)
+	end
+	zone.Parent = cc
+	return zone
+end
+
+local function broadcastHUD(payload: { [string]: any }, zone: BasePart)
 	local ev = Remotes.Get("BossHUDUpdate")
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local ch = plr.Character
 		local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if r and (r.Position - origin).Magnitude <= ARENA_LEASH_RADIUS + 40 then
+		if r and isPointInZone(r.Position, zone) then
 			ev:FireClient(plr, payload)
-		else
-			ev:FireClient(plr, { Visible = false })
+		elseif payload.Visible == false and r and (r.Position - zone.Position).Magnitude <= ARENA_LEASH_RADIUS + 40 then
+			ev:FireClient(plr, payload)
 		end
 	end
 end
 
-local function findNearestArenaPlayer(origin: Vector3, maxDist: number): (Player?, BasePart?, number)
+local function findPlayerInArenaZone(zone: BasePart, refOrigin: Vector3): (Player?, BasePart?, number)
 	local bestPlr: Player? = nil
 	local bestRoot: BasePart? = nil
-	local bestDist = maxDist
+	local bestDist = math.huge
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local ch = plr.Character
 		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
 		local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if hum and r and hum.Health > 0 then
-			local d = (r.Position - origin).Magnitude
+		if hum and r and hum.Health > 0 and isPointInZone(r.Position, zone) then
+			local d = (r.Position - refOrigin).Magnitude
 			if d < bestDist then
 				bestDist = d
 				bestPlr = plr
@@ -168,25 +211,39 @@ local function castAbyssPillars(boss: BossRig, targetRoot: BasePart)
 		Vector3.new(-13, 0, -10),
 	}
 
+	Remotes.Get("EnemyVFX"):FireAllClients({
+		Kind = "Telegraph",
+		Position = boss.Root.Position + Vector3.new(0, 9.5, 0),
+		Theme = "Iwia",
+		AttackKind = "Heavy",
+		Duration = 1.05,
+	})
+
 	for _, off in ipairs(offsets) do
 		local spot = centerPos + off
-		-- Círculo telegrafiado en el suelo (1.1 s)
+		-- Círculo rojo translúcido en el suelo llenándose durante el windup (1.1 s) — IMBLOQUEABLE (requiere Dash)
+		Remotes.Get("EnemyVFX"):FireAllClients({
+			Kind = "GroundTelegraph",
+			Position = spot,
+			Radius = 8.5,
+			Duration = 1.10,
+		})
 		local ring = Instance.new("Part")
 		ring.Name = "AbyssPillarTelegraph"
 		ring.Shape = Enum.PartType.Cylinder
 		ring.Size = Vector3.new(0.45, 16.0, 16.0)
 		ring.CFrame = CFrame.new(spot) * CFrame.Angles(0, 0, math.rad(90))
-		ring.Color = Color3.fromRGB(255, 184, 48)
+		ring.Color = Color3.fromRGB(235, 35, 35)
 		ring.Material = Enum.Material.Neon
-		ring.Transparency = 0.45
+		ring.Transparency = 0.55
 		ring.Anchored = true
 		ring.CanCollide = false
 		ring.CanQuery = false
 		ring.Parent = Workspace
 
 		TweenService:Create(ring, TweenInfo.new(1.05, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {
-			Transparency = 0.08,
-			Color = Color3.fromRGB(255, 95, 35),
+			Transparency = 0.12,
+			Color = Color3.fromRGB(255, 75, 35),
 		}):Play()
 
 		task.delay(1.10, function()
@@ -219,14 +276,14 @@ local function castAbyssPillars(boss: BossRig, targetRoot: BasePart)
 
 			spawnBurstFX(spot + Vector3.new(0, 2.5, 0), Color3.fromRGB(255, 195, 65), Color3.fromRGB(35, 15, 40), 32, 26, 1.8)
 
-			-- Daño a jugadores dentro del radio ampliado (8.5 studs)
+			-- Daño IMBLOQUEABLE a jugadores dentro del radio (8.5 studs) dentro de BossArenaZone
 			for _, plr in ipairs(Players:GetPlayers()) do
 				local ch = plr.Character
 				local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if r then
+				if r and isPointInZone(r.Position, boss.ArenaZone) then
 					local flatDist = ((r.Position - spot) * Vector3.new(1, 0, 1)).Magnitude
 					if flatDist <= 8.5 then
-						CombatService.ResolveIncomingEnemyHit(plr, boss.Model, 38)
+						CombatService.ResolveIncomingEnemyHit(plr, boss.Model, math.floor(BASE_DMG * 1.15 + 0.5), true)
 					end
 				end
 			end
@@ -272,12 +329,17 @@ local function castArcaneProjectiles(boss: BossRig, targetRoot: BasePart)
 			local hitDone = false
 			while orb.Parent and (os.clock() - t0) < 2.6 and not hitDone do
 				local dt = RunService.Heartbeat:Wait()
+				local prevPos = orb.Position
+				local nextPos = prevPos + dir * (speed * dt)
+				if not CombatService.HasLineOfSight(prevPos, nextPos, { boss.Model, orb }) then
+					break
+				end
 				orb.CFrame = orb.CFrame + dir * (speed * dt)
 				for _, plr in ipairs(Players:GetPlayers()) do
 					local ch = plr.Character
 					local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-					if r and (r.Position - orb.Position).Magnitude <= 5.0 then
-						CombatService.ResolveIncomingEnemyHit(plr, boss.Model, 26)
+					if r and isPointInZone(r.Position, boss.ArenaZone) and (r.Position - orb.Position).Magnitude <= 5.0 then
+						CombatService.ResolveIncomingEnemyHit(plr, boss.Model, math.floor(BASE_DMG * 0.78 + 0.5), false)
 						spawnBurstFX(orb.Position, Color3.fromRGB(255, 200, 75), Color3.fromRGB(45, 20, 50), 22, 20, 1.1)
 						hitDone = true
 						break
@@ -318,8 +380,9 @@ local function spawnGroundSlamWave(boss: BossRig)
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local ch = plr.Character
 		local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if r and ((r.Position - origin) * Vector3.new(1, 0, 1)).Magnitude <= 24.0 then
-			CombatService.ResolveIncomingEnemyHit(plr, boss.Model, 42)
+		if r and isPointInZone(r.Position, boss.ArenaZone) and ((r.Position - origin) * Vector3.new(1, 0, 1)).Magnitude <= 24.0 then
+			-- Aplastamiento Vertical = Ataque Pesado Rojo IMBLOQUEABLE (requiere Dash con i-frames)
+			CombatService.ResolveIncomingEnemyHit(plr, boss.Model, math.floor(BASE_DMG * 1.28 + 0.5), true)
 		end
 	end
 end
@@ -385,6 +448,7 @@ local function spawnArchonBoss()
 	end
 
 	local combatStartPos = if bsp then Vector3.new(bsp.Position.X, floorY, bsp.Position.Z) else Vector3.new(6000, floorY, 444.7)
+	local arenaZone = ensureBossArenaZone(cc, bfloor, combatStartPos, floorY)
 	local lookDir = (combatStartPos - seatPos) * Vector3.new(1, 0, 1)
 	lookDir = if lookDir.Magnitude > 0.1 then lookDir.Unit else Vector3.new(0, 0, -1)
 
@@ -553,6 +617,25 @@ local function spawnArchonBoss()
 	hum.BreakJointsOnDeath = false
 	hum.Parent = boss
 
+	boss:SetAttribute("EnemyProfile", "JefeCatacumbas")
+	boss:SetAttribute("EnemyLevel", FIXED_LEVEL)
+	boss:SetAttribute("EnemyRank", "Boss")
+	boss:SetAttribute("StunImmuneBasic", true)
+
+	local headPart = boss:FindFirstChild("Head", true) :: BasePart?
+	local overheadBar = OverheadHealthBar.Attach(boss, {
+		Adornee = headPart or root,
+		Humanoid = hum,
+		DisplayName = BOSS_NAME,
+		Level = FIXED_LEVEL,
+		Rank = "Boss",
+		StudsOffsetY = if headPart then 4.5 else 11.5,
+	})
+	-- Ocultar barra sobre cabeza mientras Iwia está sentado (Idle) antes de entrar a BossArenaZone
+	if overheadBar then
+		overheadBar.Enabled = false
+	end
+
 	boss.Parent = cc
 	boss:PivotTo(throneSeatCF)
 
@@ -560,6 +643,8 @@ local function spawnArchonBoss()
 		Model = boss,
 		Root = root,
 		Humanoid = hum,
+		OverheadBar = overheadBar,
+		ArenaZone = arenaZone,
 		HaloLight = haloLight,
 		ArcaneLights = arcaneLights,
 		Joints = joints,
@@ -589,6 +674,24 @@ local function spawnArchonBoss()
 				rig.HaloLight.Brightness = 4.8
 				rig.HaloLight.Range = 46
 			end
+			-- Aura visual oscura de Fase de Furia (< 50% HP, +15% velocidad de ataque)
+			local rageAura = Instance.new("ParticleEmitter")
+			rageAura.Name = "BossFuryAura"
+			rageAura.Color = ColorSequence.new(Color3.fromRGB(195, 20, 42), Color3.fromRGB(16, 10, 22))
+			rageAura.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 2.2), NumberSequenceKeypoint.new(1, 0) })
+			rageAura.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1) })
+			rageAura.Lifetime = NumberRange.new(0.8, 1.5)
+			rageAura.Speed = NumberRange.new(3, 8)
+			rageAura.SpreadAngle = Vector2.new(180, 180)
+			rageAura.Rate = 28
+			rageAura.Parent = rig.Root
+			local rageHL = Instance.new("Highlight")
+			rageHL.Name = "BossFuryHighlight"
+			rageHL.FillColor = Color3.fromRGB(130, 14, 32)
+			rageHL.OutlineColor = Color3.fromRGB(255, 190, 52)
+			rageHL.FillTransparency = 0.65
+			rageHL.Adornee = rig.Model
+			rageHL.Parent = rig.Model
 			spawnBurstFX(rig.Root.Position + Vector3.new(0, 5, 0), Color3.fromRGB(255, 195, 55), Color3.fromRGB(220, 45, 35), 60, 36, 2.1)
 			playRoarSound(rig.Root, 0.70, 1.45)
 
@@ -629,46 +732,29 @@ local function spawnArchonBoss()
 			Health = math.max(0, math.floor(hp)),
 			MaxHealth = MAX_HP,
 			Phase = rig.Phase,
-		}, rig.CombatStartCF.Position)
+		}, rig.ArenaZone)
 
 		if hp <= 0 and rig.State ~= "Dead" then
 			rig.State = "Dead"
 			rig.DeathStart = os.clock()
 			rig.Model:SetAttribute("Invulnerable", true)
 			rig.Root.Anchored = true
+			if rig.OverheadBar then
+				rig.OverheadBar.Enabled = false
+			end
 			playRoarSound(rig.Root, 0.55, 1.4)
 			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "DeathAshes", Position = rig.Root.Position + Vector3.new(0, 5, 0), Theme = "Iwia" })
 			spawnBurstFX(rig.Root.Position + Vector3.new(0, 4, 0), Color3.fromRGB(255, 200, 65), Color3.fromRGB(25, 22, 28), 75, 24, 2.0)
 
-			-- Recompensa masiva + logro a todos los jugadores en la arena
+			-- Marcar logro en arena + distribuir recompensas centralizadas (2 Constelaciones garantizadas + 50% extra + materiales + XP/Monedas)
 			for _, plr in ipairs(Players:GetPlayers()) do
 				local ch = plr.Character
 				local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if r and (r.Position - rig.CombatStartCF.Position).Magnitude <= ARENA_LEASH_RADIUS then
+				if r and isPointInZone(r.Position, rig.ArenaZone) then
 					plr:SetAttribute("DefeatedArchonBoss", true)
-					GameLoop.AddCoins(plr, COIN_REWARD)
-					ProgressionService.AddXP(plr, 800)
-					local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
-					local getFn = api and api:FindFirstChild("GetData")
-					local saveFn = api and api:FindFirstChild("ForceSave")
-					if getFn and getFn:IsA("BindableFunction") then
-						local data = getFn:Invoke(plr)
-						if type(data) == "table" then
-							data.DefeatedArchonBoss = true
-							if type(data.Materials) == "table" then
-								data.Materials.NucleoIwia = (tonumber(data.Materials.NucleoIwia) or 0) + 1
-							end
-						end
-					end
-					if saveFn and saveFn:IsA("BindableFunction") then
-						task.spawn(function() saveFn:Invoke(plr) end)
-					end
-					Remotes.Get("VendorNotify"):FireClient(plr, {
-						Text = "¡IWIA DERROTADO! +1 Núcleo de Iwia | +800 XP | +1000 Monedas",
-						Success = true,
-					})
 				end
 			end
+			EnemyRewardService.DistributeDeathRewards(rig.Model, "JefeCatacumbas", FIXED_LEVEL, MAX_HP, rig.LastTarget)
 
 			broadcastHUD({
 				Visible = true,
@@ -677,24 +763,30 @@ local function spawnArchonBoss()
 				MaxHealth = MAX_HP,
 				Phase = 2,
 				Defeated = true,
-			}, rig.CombatStartCF.Position)
+			}, rig.ArenaZone)
 
 			task.delay(4.0, function()
-				broadcastHUD({ Visible = false }, rig.CombatStartCF.Position)
+				broadcastHUD({ Visible = false }, rig.ArenaZone)
 				if rig.Model.Parent then
 					rig.Model:Destroy()
 				end
 				activeBoss = nil
 			end)
+
+			-- Respawn largo de Jefe Principal (180–240s) siempre en Nivel 25 fijo
+			local respawnSec = math.random(BOSS_STATS.Profile.RespawnMin, BOSS_STATS.Profile.RespawnMax)
+			task.delay(respawnSec, function()
+				spawnArchonBoss()
+			end)
 		end
 	end)
 
 	activeBoss = rig
-	print("[BossService] EL ARCONTE DEL ABISMO sentado en BossArena_Throne (3,000 HP).")
+	print(string.format("[BossService] %s sentado en BossArena_Throne en espera Idle dentro de BossArenaZone (Nvl %d fijo | %d HP | DMG %d).", BOSS_NAME, FIXED_LEVEL, MAX_HP, BASE_DMG))
 end
 
 -- ============================================================================
--- LOOP PRINCIPAL: ANIMACIÓN 6 BRAZOS + TRIGGER DESPERTAR + IA DE 2 FASES
+-- LOOP PRINCIPAL: ANIMACIÓN 6 BRAZOS + TRIGGER BossArenaZone + IA DE 2 FASES
 -- ============================================================================
 
 local function resetBossToThrone(boss: BossRig)
@@ -706,6 +798,9 @@ local function resetBossToThrone(boss: BossRig)
 	boss.Model:SetAttribute("Invulnerable", true)
 	boss.Root.Anchored = true
 	boss.Model:PivotTo(boss.ThroneSeatCF)
+	if boss.OverheadBar then
+		boss.OverheadBar.Enabled = false
+	end
 	if boss.HaloLight then
 		boss.HaloLight.Brightness = 1.4
 		boss.HaloLight.Range = 28
@@ -713,41 +808,52 @@ local function resetBossToThrone(boss: BossRig)
 	for _, al in ipairs(boss.ArcaneLights) do
 		al.Brightness = 0
 	end
-	broadcastHUD({ Visible = false }, boss.CombatStartCF.Position)
+	broadcastHUD({ Visible = false }, boss.ArenaZone)
 end
 
-local function flashParryWindow(boss: BossRig)
+local function flashParryWindow(boss: BossRig, attackKind: ("Parryable" | "Heavy")?, duration: number?)
+	local kind = attackKind or "Parryable"
+	local dur = duration or 0.50
 	local swordPart = resolvePart(boss.Model, "RightHand_SwordAttachment")
-	if not swordPart then
-		return
+	local flashPos = if swordPart then swordPart.Position else (boss.Root.Position + Vector3.new(0, 9.0, 0))
+	pcall(function()
+		Remotes.Get("EnemyVFX"):FireAllClients({
+			Kind = "Telegraph",
+			Position = flashPos,
+			Theme = "Iwia",
+			AttackKind = kind,
+			Duration = dur,
+		})
+	end)
+	if swordPart then
+		pcall(function()
+			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SwingTrail", Part = swordPart, Theme = "Iwia", Duration = 0.45 })
+		end)
+		local hl = Instance.new("Highlight")
+		hl.FillColor = if kind == "Heavy" then Color3.fromRGB(255, 32, 32) else Color3.fromRGB(255, 225, 95)
+		hl.OutlineColor = if kind == "Heavy" then Color3.fromRGB(255, 115, 90) else Color3.fromRGB(255, 255, 255)
+		hl.FillTransparency = 0.08
+		hl.Adornee = swordPart
+		hl.Parent = swordPart
+		Debris:AddItem(hl, dur)
 	end
-	Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "Telegraph", Position = swordPart.Position, Theme = "Iwia" })
-	Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SwingTrail", Part = swordPart, Theme = "Iwia", Duration = 0.45 })
-	local hl = Instance.new("Highlight")
-	hl.FillColor = Color3.fromRGB(255, 225, 95)
-	hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-	hl.FillTransparency = 0.08
-	hl.Adornee = swordPart
-	hl.Parent = swordPart
-	Debris:AddItem(hl, 0.28)
 end
 
 local function chooseNextAttack(boss: BossRig, targetRoot: BasePart, dist: number)
 	local now = os.clock()
-	local cdMult = if boss.Phase == 2 then 0.75 else 1.0
+	local cdMult = if boss.Phase == 2 then 0.78 else 1.0
 
 	local chosen: AttackKind
 	if dist <= 23.0 then
 		local r = math.random()
 		if r < 0.48 then
-			chosen = "ColossalCombo" -- Barrido 180° -> pausa breve -> Aplastamiento Vertical (+ Pilar en Fase 2)
+			chosen = "ColossalCombo" -- Barrido 180° (Parryable) -> Aplastamiento Vertical (Rojo Imbloqueable)
 		elseif r < 0.76 then
 			chosen = "ColossalSweep"
 		else
 			chosen = "VerticalSlam"
 		end
 	else
-		-- Castigo a distancia: 3 cortes de energía + Pilares del Abismo
 		chosen = if math.random() < 0.65 then "RangedPunish" else "AbyssPillars"
 	end
 
@@ -755,31 +861,31 @@ local function chooseNextAttack(boss: BossRig, targetRoot: BasePart, dist: numbe
 	boss.AttackStart = now
 
 	if chosen == "ColossalCombo" then
-		boss.AttackDuration = 2.35
-		-- Destello dorado de ventana de Parry antes del Barrido
-		task.delay(0.30, function()
-			if activeBoss and activeBoss.State == "Combat" then flashParryWindow(boss) end
-		end)
-		-- Golpe 1: Barrido 180°
+		boss.AttackDuration = 2.55
+		-- Golpe 1: Windup 0.55s Amarillo/Blanco Parryable -> Barrido 180°
+		flashParryWindow(boss, "Parryable", 0.55)
 		task.delay(0.55, function()
 			if not activeBoss or activeBoss.State ~= "Combat" then return end
 			local stun = activeBoss.Model:GetAttribute("StunUntil")
 			if type(stun) == "number" and os.clock() < stun then return end
+			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SlashArc", CFrame = boss.Root.CFrame, Style = "HorizontalRL", Theme = "Iwia", Scale = 2.1 })
 			spawnBurstFX(boss.Root.Position + boss.Root.CFrame.LookVector * 9, Color3.fromRGB(255, 190, 60), Color3.fromRGB(30, 15, 35), 26, 22, 1.3)
 			for _, plr in ipairs(Players:GetPlayers()) do
 				local ch = plr.Character
 				local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if r and (r.Position - boss.Root.Position).Magnitude <= 22.0 then
-					CombatService.ResolveIncomingEnemyHit(plr, boss.Model, 32)
+				if r and isPointInZone(r.Position, boss.ArenaZone) and (r.Position - boss.Root.Position).Magnitude <= 22.0 then
+					CombatService.ResolveIncomingEnemyHit(plr, boss.Model, math.floor(BASE_DMG * 0.95 + 0.5), false)
 				end
 			end
 		end)
-		-- Destello dorado de ventana de Parry antes del Aplastamiento Vertical
-		task.delay(1.30, function()
-			if activeBoss and activeBoss.State == "Combat" then flashParryWindow(boss) end
+		-- Golpe 2: Windup 0.72s ROJO IMBLOQUEABLE + círculo rojo en el suelo -> Aplastamiento Vertical
+		task.delay(1.10, function()
+			if not activeBoss or activeBoss.State ~= "Combat" then return end
+			flashParryWindow(boss, "Heavy", 0.72)
+			local slamPos = Vector3.new(boss.Root.Position.X, boss.FloorY + 0.25, boss.Root.Position.Z) + boss.Root.CFrame.LookVector * 8.5
+			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "GroundTelegraph", Position = slamPos, Radius = 24.0, Duration = 0.72 })
 		end)
-		-- Golpe 2: Aplastamiento Vertical con onda expansiva (+ Pilar del Abismo automático en Fase 2)
-		task.delay(1.55, function()
+		task.delay(1.82, function()
 			if not activeBoss or activeBoss.State ~= "Combat" then return end
 			local stun = activeBoss.Model:GetAttribute("StunUntil")
 			if type(stun) == "number" and os.clock() < stun then return end
@@ -789,20 +895,20 @@ local function chooseNextAttack(boss: BossRig, targetRoot: BasePart, dist: numbe
 			end
 		end)
 	elseif chosen == "ColossalSweep" then
-		boss.AttackDuration = 1.20
-		task.delay(0.30, function()
-			if activeBoss and activeBoss.State == "Combat" then flashParryWindow(boss) end
-		end)
+		boss.AttackDuration = 1.30
+		-- Windup 0.55s Amarillo/Blanco Parryable
+		flashParryWindow(boss, "Parryable", 0.55)
 		task.delay(0.55, function()
 			if not activeBoss or activeBoss.State ~= "Combat" then return end
 			local stun = activeBoss.Model:GetAttribute("StunUntil")
 			if type(stun) == "number" and os.clock() < stun then return end
+			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SlashArc", CFrame = boss.Root.CFrame, Style = "HorizontalRL", Theme = "Iwia", Scale = 2.1 })
 			spawnBurstFX(boss.Root.Position + boss.Root.CFrame.LookVector * 9, Color3.fromRGB(255, 190, 60), Color3.fromRGB(30, 15, 35), 28, 24, 1.4)
 			for _, plr in ipairs(Players:GetPlayers()) do
 				local ch = plr.Character
 				local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if r and (r.Position - boss.Root.Position).Magnitude <= 22.0 then
-					CombatService.ResolveIncomingEnemyHit(plr, boss.Model, 34)
+				if r and isPointInZone(r.Position, boss.ArenaZone) and (r.Position - boss.Root.Position).Magnitude <= 22.0 then
+					CombatService.ResolveIncomingEnemyHit(plr, boss.Model, BASE_DMG, false)
 				end
 			end
 			if boss.Phase == 2 and targetRoot.Parent then
@@ -810,11 +916,12 @@ local function chooseNextAttack(boss: BossRig, targetRoot: BasePart, dist: numbe
 			end
 		end)
 	elseif chosen == "VerticalSlam" then
-		boss.AttackDuration = 1.45
-		task.delay(0.55, function()
-			if activeBoss and activeBoss.State == "Combat" then flashParryWindow(boss) end
-		end)
-		task.delay(0.80, function()
+		boss.AttackDuration = 1.55
+		-- Windup 0.75s ROJO IMBLOQUEABLE + círculo rojo en suelo
+		flashParryWindow(boss, "Heavy", 0.75)
+		local slamPos = Vector3.new(boss.Root.Position.X, boss.FloorY + 0.25, boss.Root.Position.Z) + boss.Root.CFrame.LookVector * 8.5
+		Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "GroundTelegraph", Position = slamPos, Radius = 24.0, Duration = 0.75 })
+		task.delay(0.75, function()
 			if not activeBoss or activeBoss.State ~= "Combat" then return end
 			local stun = activeBoss.Model:GetAttribute("StunUntil")
 			if type(stun) == "number" and os.clock() < stun then return end
@@ -828,26 +935,34 @@ local function chooseNextAttack(boss: BossRig, targetRoot: BasePart, dist: numbe
 			end
 		end)
 	elseif chosen == "RangedPunish" then
-		boss.AttackDuration = 1.65
+		boss.AttackDuration = 1.75
 		castAbyssPillars(boss, targetRoot)
-		task.delay(0.45, function()
+		task.delay(0.50, function()
 			if activeBoss and activeBoss.State == "Combat" and targetRoot.Parent then
-				castArcaneProjectiles(boss, targetRoot)
+				flashParryWindow(boss, "Parryable", 0.45)
+				task.delay(0.45, function()
+					if activeBoss and activeBoss.State == "Combat" and targetRoot.Parent then
+						castArcaneProjectiles(boss, targetRoot)
+					end
+				end)
 			end
 		end)
 	elseif chosen == "AbyssPillars" then
-		boss.AttackDuration = 1.35
+		boss.AttackDuration = 1.45
 		castAbyssPillars(boss, targetRoot)
 	elseif chosen == "ArcaneProjectiles" then
-		boss.AttackDuration = 1.15
-		task.delay(0.45, function()
+		boss.AttackDuration = 1.25
+		flashParryWindow(boss, "Parryable", 0.50)
+		task.delay(0.50, function()
 			if activeBoss and activeBoss.State == "Combat" and targetRoot.Parent then
 				castArcaneProjectiles(boss, targetRoot)
 			end
 		end)
 	end
 
-	boss.NextAttackTime = now + (boss.AttackDuration + 1.25) * cdMult
+	local speedMult = if boss.Phase == 2 then (BOSS_STATS.Profile.RageSpeedMult or 1.15) else 1.0
+	boss.AttackDuration = boss.AttackDuration / speedMult
+	boss.NextAttackTime = now + (boss.AttackDuration + 1.05) * (cdMult / speedMult)
 end
 
 local function stepBoss(dt: number)
@@ -881,12 +996,15 @@ local function stepBoss(dt: number)
 		lerpJoint(j.LeftUpperArm, CFrame.Angles(math.rad(18), 0, math.rad(-6)), alpha)
 		lerpJoint(j.RightUpperArm, CFrame.Angles(math.rad(18), 0, math.rad(6)), alpha)
 
-		-- Trigger de despertar a < 38 studs
-		local plr = findNearestArenaPlayer(boss.ThroneSeatCF.Position, WAKE_RADIUS)
+		-- Trigger estricto: SOLO cuando el jugador entra físicamente dentro de BossArenaZone (nunca desde afuera del arco)
+		local plr = findPlayerInArenaZone(boss.ArenaZone, boss.ThroneSeatCF.Position)
 		if plr then
 			boss.State = "Waking"
 			boss.WakeStart = now
-			playRoarSound(boss.Root, 0.65, 1.4)
+			if boss.OverheadBar then
+				boss.OverheadBar.Enabled = true
+			end
+			playRoarSound(boss.Root, 0.65, 1.45)
 			spawnBurstFX(boss.ThroneSeatCF.Position + Vector3.new(0, 4, 0), Color3.fromRGB(255, 190, 55), Color3.fromRGB(45, 15, 50), 45, 26, 1.6)
 			broadcastHUD({
 				Visible = true,
@@ -894,13 +1012,14 @@ local function stepBoss(dt: number)
 				Health = MAX_HP,
 				MaxHealth = MAX_HP,
 				Phase = 1,
-			}, boss.CombatStartCF.Position)
+			}, boss.ArenaZone)
 		end
 		return
 	end
 
 	if boss.State == "Waking" then
-		local t = math.clamp((now - boss.WakeStart) / 1.8, 0, 1)
+		-- Animación/rugido de entrada obligatorio de 1.3s antes de comenzar a pelear
+		local t = math.clamp((now - boss.WakeStart) / INTRO_DURATION, 0, 1)
 		local ease = t * t * (3 - 2 * t)
 		-- Se levanta del trono y desciende hacia CombatStartCF
 		boss.Model:PivotTo(boss.ThroneSeatCF:Lerp(boss.CombatStartCF, ease))
@@ -924,8 +1043,8 @@ local function stepBoss(dt: number)
 			boss.State = "Combat"
 			boss.Model:SetAttribute("Invulnerable", false)
 			boss.Root.Anchored = false
-			boss.Root:SetNetworkOwner(nil)
-			boss.NextAttackTime = now + 1.0
+			pcall(function() boss.Root:SetNetworkOwner(nil) end)
+			boss.NextAttackTime = now + 0.75
 		end
 		return
 	end
@@ -942,7 +1061,10 @@ local function stepBoss(dt: number)
 	end
 
 	-- === ESTADO: COMBAT ===
-	local targetPlr, targetRoot, dist = findNearestArenaPlayer(boss.CombatStartCF.Position, ARENA_LEASH_RADIUS)
+	if boss.Root.Anchored then
+		boss.Root.Anchored = false
+	end
+	local targetPlr, targetRoot, dist = findPlayerInArenaZone(boss.ArenaZone, boss.CombatStartCF.Position)
 	if not targetPlr or not targetRoot then
 		resetBossToThrone(boss)
 		return
@@ -968,13 +1090,19 @@ local function stepBoss(dt: number)
 	end
 
 	if boss.Attack == "None" then
-		if distToPlayer > 16.5 then
+		-- Parada en 11.5 studs (estrictamente menor que el alcance de espada colosal)
+		if distToPlayer > 11.5 then
 			boss.Humanoid:MoveTo(targetRoot.Position)
 		else
 			boss.Humanoid:MoveTo(boss.Root.Position)
 		end
 		if now >= boss.NextAttackTime then
-			chooseNextAttack(boss, targetRoot, distToPlayer)
+			local okAtk, errAtk = pcall(chooseNextAttack, boss, targetRoot, distToPlayer)
+			if not okAtk then
+				boss.Attack = "None"
+				boss.NextAttackTime = now + 1.0
+				warn("[CombatDiag] Error en chooseNextAttack de Iwia: " .. tostring(errAtk))
+			end
 		end
 	else
 		-- Girar hacia el jugador mientras ataca

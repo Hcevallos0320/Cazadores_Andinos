@@ -55,12 +55,12 @@ local VENDOR_TITLES: { [string]: { Title: string, Prompt: string } } = {
 		Prompt = "Hablar con Mercader de Pociones",
 	},
 	Weapons = {
-		Title = "LA FORJA DEL CAZADOR — MERCADER DE ARMAS",
+		Title = "LA FORJA DEL CAZADOR — TIENDA DE ARMAS",
 		Prompt = "Hablar con Mercader de Armas",
 	},
 	Shields = {
-		Title = "ARMERÍA ANDINA — GUARDIANA DE ESCUDOS",
-		Prompt = "Hablar con Mercader de Escudos",
+		Title = "ARMERÍA ANDINA — TIENDA DE ARMADURAS",
+		Prompt = "Hablar con Mercader de Armaduras",
 	},
 }
 
@@ -70,7 +70,7 @@ local CATALOG: { [string]: { ShopItem } } = {
 			Id = "minor_heal",
 			Name = "Poción de Curación Menor",
 			Description = "Objeto consumible: recupera +45 HP al instante.",
-			Price = 25,
+			Price = 70,
 			Category = "Potions",
 			Color = { 230, 50, 50 },
 		},
@@ -78,7 +78,7 @@ local CATALOG: { [string]: { ShopItem } } = {
 			Id = "andean_fury",
 			Name = "Elixir de Furia Andina",
 			Description = "Objeto consumible: +30% daño con espada durante 20 s.",
-			Price = 50,
+			Price = 110,
 			Category = "Potions",
 			Color = { 240, 165, 43 },
 		},
@@ -88,7 +88,7 @@ local CATALOG: { [string]: { ShopItem } } = {
 			Id = "blessed_edge",
 			Name = "Filo Consagrado (Mejora)",
 			Description = "+15% daño permanente con cualquier arma equipada.",
-			Price = 80,
+			Price = 450,
 			Category = "Weapons",
 			Color = { 210, 180, 95 },
 		},
@@ -96,71 +96,95 @@ local CATALOG: { [string]: { ShopItem } } = {
 			Id = "holy_water_blessing",
 			Name = "Bendición de Agua Bendita",
 			Description = "+30% daño contra Aya Huma durante 35 s.",
-			Price = 45,
+			Price = 120,
 			Category = "Weapons",
 			Color = { 75, 195, 240 },
 		},
 		{
 			Id = "skill_Q",
 			Name = "[Q] Tajo del Cóndor (Habilidad)",
-			Description = "Proyecta media luna dorada perforante. Compra o sube hasta Nvl 5.",
-			Price = 100,
+			Description = "Proyecta media luna dorada perforante. Compra inicial 400 M (escala por nivel).",
+			Price = 400,
 			Category = "Weapons",
 			Color = { 255, 205, 65 },
 		},
 		{
 			Id = "skill_E",
 			Name = "[E] Golpe Sísmico Andino (Habilidad)",
-			Description = "Onda expansiva AoE + empuje + aturdimiento. Compra o sube hasta Nvl 5.",
-			Price = 150,
+			Description = "Onda expansiva AoE + empuje + aturdimiento. Compra inicial 750 M (escala por nivel).",
+			Price = 750,
 			Category = "Weapons",
 			Color = { 255, 155, 45 },
 		},
 		{
 			Id = "skill_R",
 			Name = "[R] Furia del Volcán (Habilidad)",
-			Description = "Arma en fuego volcánico 8 s (+35% daño). Compra o sube hasta Nvl 5.",
-			Price = 200,
+			Description = "Arma en fuego volcánico 8 s (+35% daño). Compra inicial 1,200 M (escala por nivel).",
+			Price = 1200,
 			Category = "Weapons",
 			Color = { 255, 85, 25 },
 		},
 	},
 	Shields = {
 		{
-			Id = "armor_ArmaduraBasilica",
-			Name = "Forjar: Armadura de la Basílica (+40 HP, +6% Def)",
-			Description = "Requiere 200 monedas + 3 Esencia Aya Huma. Armadura permanente guardada en inventario.",
-			Price = 200,
+			Id = "armor_PeregrinoParamo",
+			Name = "Peregrino del Páramo",
+			Description = "Atuendo ligero de cuero curtido y poncho oscuro. Se puede forjar hasta Nvl 5.0.",
+			Rarity = "Common",
+			Price = 0,
 			Category = "Shields",
-			Color = { 145, 138, 128 },
+			Color = { 125, 110, 96 },
+			ArmorId = "PeregrinoParamo",
+		},
+		{
+			Id = "armor_ArmaduraExplorador",
+			Name = "Cota del Explorador Quiteño",
+			Description = "Cuero reforzado y hombreras de bronce (+22 HP base, +3% Def base).",
+			Rarity = "Common",
+			Price = 450,
+			Category = "Shields",
+			Color = { 142, 146, 156 },
+			ArmorId = "ArmaduraExplorador",
+		},
+		{
+			Id = "armor_ArmaduraBasilica",
+			Name = "Armadura de la Basílica",
+			Description = "Coraza templada en hierro neogótico (+40 HP base, +6% Def base).",
+			Rarity = "Rare",
+			Price = 1250,
+			Category = "Shields",
+			Color = { 72, 142, 235 },
 			ArmorId = "ArmaduraBasilica",
-			MaterialCost = { EsenciaAyaHuma = 3 },
+			MaterialCost = { Plata = 6 },
 		},
 		{
 			Id = "armor_ArmaduraCotopaxi",
-			Name = "Forjar: Armadura del Cotopaxi (+85 HP, +12% Def)",
-			Description = "Requiere 380 monedas + 1 Velo de la Dama. Armadura volcánica permanente.",
-			Price = 380,
+			Name = "Armadura del Cotopaxi",
+			Description = "Placas volcánicas imbuidas con fuego andino (+85 HP base, +12% Def base).",
+			Rarity = "Epic",
+			Price = 2900,
 			Category = "Shields",
-			Color = { 215, 78, 32 },
+			Color = { 172, 78, 240 },
 			ArmorId = "ArmaduraCotopaxi",
-			MaterialCost = { VeloDama = 1 },
+			MaterialCost = { Plata = 12, Constelacion = 1 },
 		},
 		{
 			Id = "armor_ArmaduraAbismoIwia",
-			Name = "Forjar: Armadura del Abismo de Iwia (+140 HP, +18% Def)",
-			Description = "Requiere 650 monedas + 1 Núcleo de Iwia. Armadura legendaria definitiva.",
-			Price = 650,
+			Name = "Armadura Abismo de Iwia",
+			Description = "Reliquia legendaria del Señor del Abismo (+140 HP base, +18% Def base).",
+			Rarity = "Legendary",
+			Price = 6500,
 			Category = "Shields",
-			Color = { 240, 185, 58 },
+			Color = { 245, 185, 58 },
 			ArmorId = "ArmaduraAbismoIwia",
-			MaterialCost = { NucleoIwia = 1 },
+			MaterialCost = { Plata = 20, Constelacion = 2 },
 		},
 		{
 			Id = "andean_buckler",
 			Name = "Escudo de Bronce Andino",
 			Description = "Aumenta tu Vida Máxima en +25 HP permanentemente.",
-			Price = 60,
+			Rarity = "Common",
+			Price = 450,
 			Category = "Shields",
 			Color = { 165, 130, 72 },
 		},
@@ -168,9 +192,10 @@ local CATALOG: { [string]: { ShopItem } } = {
 			Id = "basilica_aegis",
 			Name = "Égida de la Basílica",
 			Description = "Aumenta tu Vida Máxima en +50 HP permanentemente.",
-			Price = 120,
+			Rarity = "Rare",
+			Price = 1250,
 			Category = "Shields",
-			Color = { 140, 45, 55 },
+			Color = { 140, 65, 95 },
 		},
 	},
 }
@@ -180,10 +205,8 @@ local function formatMaterialCost(cost: { [string]: number }?): string
 		return ""
 	end
 	local labels: { [string]: string } = {
-		EsenciaAyaHuma = "Esencia Aya Huma",
-		VeloDama = "Velo Dama",
-		NucleoTunda = "Núcleo Tunda",
-		NucleoIwia = "Núcleo Iwia",
+		Plata = "Plata",
+		Constelacion = "Constelación del Abismo",
 	}
 	local parts: { string } = {}
 	for k, v in pairs(cost) do
@@ -196,15 +219,15 @@ end
 -- Inyectar automáticamente las 10 armas oficiales desde WeaponConfig al inicio del catálogo de Armas
 do
 	local weaponItems: { ShopItem } = {}
-	local testFree = WeaponConfig.TEST_MODE_FREE == true
+	local testFree = WeaponConfig.TEST_FREE_MODE == true
 	for _, wDef in ipairs(WeaponConfig.GetOrderedList()) do
 		local c = if wDef.IsRobux then WeaponConfig.RARITY_COLORS.Celestial
 			else (WeaponConfig.RARITY_COLORS[wDef.Rarity] or Color3.fromRGB(205, 165, 85))
-		local matText = if testFree then " | [MODO PRUEBA: GRATIS]" else formatMaterialCost(wDef.MaterialCost)
+		local matText = if testFree then "" else formatMaterialCost(wDef.MaterialCost)
 		local desc = wDef.Description .. matText
 		table.insert(weaponItems, {
 			Id = "weapon_" .. wDef.Id,
-			Name = string.format("%s (Daño %d)", wDef.DisplayName, wDef.Damage),
+			Name = wDef.DisplayName,
 			Description = desc,
 			Substats = wDef.SubstatSummary,
 			Rarity = wDef.Rarity,
@@ -408,6 +431,57 @@ function VendorService.RestoreSavedPotions(player: Player)
 	end
 end
 
+local function buildVendorPayload(player: Player, vendorType: string, refreshOnly: boolean): { [string]: any }
+	local info = VENDOR_TITLES[vendorType] or { Title = "MERCADER", Prompt = "Hablar" }
+	local stats = GameLoop.GetStats(player)
+	local data = PlayerDataService.GetData(player)
+	local mats = if data and type(data.Materials) == "table" then data.Materials else {}
+	local eqWeapon = tostring(player:GetAttribute("EquippedWeapon") or "EstoqueColonial")
+	local eqArmor = tostring(player:GetAttribute("EquippedArmor") or "PeregrinoParamo")
+	local enriched: { any } = {}
+	for _, it in ipairs(CATALOG[vendorType] or {}) do
+		local owned = false
+		local equipped = false
+		if it.WeaponId then
+			owned = PlayerDataService.OwnsWeapon(player, it.WeaponId)
+			equipped = (eqWeapon == it.WeaponId)
+		elseif it.ArmorId then
+			owned = PlayerDataService.OwnsArmor(player, it.ArmorId)
+			equipped = (eqArmor == it.ArmorId)
+		end
+		table.insert(enriched, {
+			Id = it.Id,
+			Name = it.Name,
+			Description = it.Description,
+			Substats = it.Substats,
+			Rarity = it.Rarity,
+			IsRobux = it.IsRobux,
+			Owned = owned,
+			Equipped = equipped,
+			Price = it.Price,
+			Color = it.Color,
+			WeaponId = it.WeaponId,
+			ArmorId = it.ArmorId,
+			MaterialCost = it.MaterialCost,
+		})
+	end
+	return {
+		VendorType = vendorType,
+		Title = info.Title,
+		RefreshOnly = refreshOnly,
+		Coins = stats.Coins,
+		Silver = math.max(0, math.floor(tonumber(mats.Plata) or 0)),
+		Constellations = math.max(0, math.floor(tonumber(mats.Constelacion) or 0)),
+		EquippedWeapon = eqWeapon,
+		EquippedArmor = eqArmor,
+		OwnedWeapons = if data and type(data.OwnedWeapons) == "table" then data.OwnedWeapons else { "EstoqueColonial" },
+		OwnedArmors = if data and type(data.OwnedArmors) == "table" then data.OwnedArmors else { "PeregrinoParamo" },
+		WeaponLevels = if data and type(data.WeaponLevels) == "table" then data.WeaponLevels else {},
+		ArmorLevels = if data and type(data.ArmorLevels) == "table" then data.ArmorLevels else {},
+		Items = enriched,
+	}
+end
+
 local function handlePurchase(player: Player, rawItemId: unknown)
 	if type(rawItemId) ~= "string" then
 		return
@@ -420,6 +494,7 @@ local function handlePurchase(player: Player, rawItemId: unknown)
 		local ok, msg = ProgressionService.BuyOrUpgradeSkill(player, skillKey, false)
 		if ok then
 			task.spawn(PlayerDataService.ForceSave, player)
+			Remotes.Get("VendorOpen"):FireClient(player, buildVendorPayload(player, "Weapons", true))
 		end
 		notify:FireClient(player, { Text = msg, Success = ok })
 		return
@@ -435,6 +510,7 @@ local function handlePurchase(player: Player, rawItemId: unknown)
 		PlayerDataService.EquipWeapon(player, item.WeaponId)
 		CombatService.ApplyEquippedLoadout(player)
 		task.spawn(PlayerDataService.ForceSave, player)
+		Remotes.Get("VendorOpen"):FireClient(player, buildVendorPayload(player, "Weapons", true))
 		notify:FireClient(player, { Text = "Arma equipada: " .. item.Name, Success = true })
 		return
 	end
@@ -442,6 +518,7 @@ local function handlePurchase(player: Player, rawItemId: unknown)
 		PlayerDataService.EquipArmor(player, item.ArmorId)
 		CombatService.ApplyEquippedLoadout(player)
 		task.spawn(PlayerDataService.ForceSave, player)
+		Remotes.Get("VendorOpen"):FireClient(player, buildVendorPayload(player, "Shields", true))
 		notify:FireClient(player, { Text = "Armadura equipada: " .. item.Name, Success = true })
 		return
 	end
@@ -556,6 +633,11 @@ local function handlePurchase(player: Player, rawItemId: unknown)
 			Text = string.format("¡%s equipado! Vida Máxima +%d HP", item.Name, bonus),
 			Success = true,
 		})
+	end
+
+	-- Refrescar la tienda abierta en tiempo real tras completar la compra
+	if item.Category and CATALOG[item.Category] then
+		Remotes.Get("VendorOpen"):FireClient(player, buildVendorPayload(player, item.Category, true))
 	end
 end
 
@@ -748,39 +830,7 @@ local function registerVendorModel(model: Model)
 
 		prompt.Triggered:Connect(function(player: Player)
 			ProceduralAnimator.TriggerVendorGreet(model)
-			local stats = GameLoop.GetStats(player)
-			local eqWeapon = tostring(player:GetAttribute("EquippedWeapon") or "EstoqueColonial")
-			local eqArmor = tostring(player:GetAttribute("EquippedArmor") or "PeregrinoParamo")
-			local enriched: { any } = {}
-			for _, it in ipairs(CATALOG[vendorType]) do
-				local owned = false
-				local equipped = false
-				if it.WeaponId then
-					owned = PlayerDataService.OwnsWeapon(player, it.WeaponId)
-					equipped = (eqWeapon == it.WeaponId)
-				elseif it.ArmorId then
-					owned = PlayerDataService.OwnsArmor(player, it.ArmorId)
-					equipped = (eqArmor == it.ArmorId)
-				end
-				table.insert(enriched, {
-					Id = it.Id,
-					Name = it.Name,
-					Description = it.Description,
-					Substats = it.Substats,
-					Rarity = it.Rarity,
-					IsRobux = it.IsRobux,
-					Owned = owned,
-					Equipped = equipped,
-					Price = it.Price,
-					Color = it.Color,
-				})
-			end
-			Remotes.Get("VendorOpen"):FireClient(player, {
-				VendorType = vendorType,
-				Title = info.Title,
-				Coins = stats.Coins,
-				Items = enriched,
-			})
+			Remotes.Get("VendorOpen"):FireClient(player, buildVendorPayload(player, vendorType, false))
 		end)
 	end
 
@@ -881,6 +931,29 @@ function VendorService.Init()
 			ok = PlayerDataService.EquipWeapon(player, itemId)
 		elseif kind == "Armor" then
 			ok = PlayerDataService.EquipArmor(player, itemId)
+		elseif kind == "Potion" then
+			local data = PlayerDataService.GetData(player)
+			if data and type(data.Potions) == "table" and (tonumber(data.Potions[itemId]) or 0) > 0 then
+				data.Potions[itemId] = (tonumber(data.Potions[itemId]) or 1) - 1
+				local char = player.Character
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				if itemId == "minor_heal" and hum and hum.Health > 0 then
+					hum.Health = math.min(hum.MaxHealth, hum.Health + 45)
+					Remotes.Get("VendorNotify"):FireClient(player, {
+						Text = "Poción de Curación usada (+45 HP)",
+						Success = true,
+					})
+				elseif itemId == "andean_fury" then
+					player:SetAttribute("AndeanFuryEnd", os.clock() + 20)
+					Remotes.Get("VendorNotify"):FireClient(player, {
+						Text = "Furia Andina activada (+25% Daño por 20s)",
+						Success = true,
+					})
+				end
+				PlayerDataService.SyncUI(player)
+				task.spawn(PlayerDataService.ForceSave, player)
+			end
+			return
 		end
 		if ok then
 			CombatService.ApplyEquippedLoadout(player)

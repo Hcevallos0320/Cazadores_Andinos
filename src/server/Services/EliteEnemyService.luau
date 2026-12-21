@@ -771,57 +771,13 @@ local function spawnDamaTapada(homePos: Vector3, container: Folder)
 end
 
 function EliteEnemyService.Init()
-	task.defer(function()
-		local old = Workspace:FindFirstChild("EliteEnemies")
-		if old then old:Destroy() end
-		local container = Instance.new("Folder")
-		container.Name = "EliteEnemies"
-		container.Parent = Workspace
-
-		-- 1. Interior de la Basílica (Nave / Salas): 1 El Chuzalongo + 1 Bella Aurora
-		local bas = Workspace:FindFirstChild("BasilicaInteriorChamber")
-		if bas then
-			local fl = bas:FindFirstChild("L1_Floor_Main", true) :: BasePart?
-			local fy = if fl then (fl.Position.Y + fl.Size.Y * 0.5) else 120.5
-			local fx = if fl then fl.Position.X else 3000
-			local fz = if fl then fl.Position.Z else 0
-			spawnExecutioner(Vector3.new(fx, fy, fz - 32), container)
-			spawnNecromancer(Vector3.new(fx + 22, fy, fz - 12), container)
-		end
-
-		-- 2. Catacumbas: El Chuzalongo, Bella Aurora y La Dama Tapada
-		local cat = Workspace:FindFirstChild("CatacombsChamber")
-		local spawns = cat and cat:FindFirstChild("CatacombsEnemySpawns")
-		if spawns then
-			local pts: { Vector3 } = {}
-			for _, c in ipairs(spawns:GetChildren()) do
-				if c:IsA("BasePart") then table.insert(pts, c.Position) end
-			end
-			if pts[1] then spawnExecutioner(pts[1], container) end
-			if pts[2] then spawnNecromancer(pts[2], container) end
-			if pts[3] then spawnDamaTapada(pts[3], container) end
-		end
-
-		-- 3. Centro Histórico (calles y callejones de combate): El Chuzalongo, Bella Aurora y La Dama Tapada
-		local ch = Workspace:FindFirstChild("CentroHistorico")
-		local citySpawns = ch and ch:FindFirstChild("CityEnemySpawns")
-		if citySpawns then
-			for _, marker in ipairs(citySpawns:GetChildren()) do
-				if marker:IsA("BasePart") then
-					local eType = marker:GetAttribute("EnemyType")
-					if eType == "ElChuzalongo" then
-						spawnExecutioner(marker.Position, container)
-					elseif eType == "BellaAurora" then
-						spawnNecromancer(marker.Position, container)
-					elseif eType == "LaDamaTapada" then
-						spawnDamaTapada(marker.Position, container)
-					end
-				end
-			end
-		end
-
-		print("[EliteEnemyService] El Chuzalongo, Bella Aurora y La Dama Tapada activos.")
-	end)
+	-- Limpiar spawns viejos para respetar la regla estricta por zona de EnemyService:
+	-- Exterior = SOLO Aya Huma (Nvl 1–8) | Interior y Catacumbas = Aya Huma (60%) + Bella Aurora (40%) (Nvl 1–20)
+	local old = Workspace:FindFirstChild("EliteEnemies")
+	if old then
+		old:Destroy()
+	end
+	print("[EliteEnemyService] Spawns unificados bajo EnemyService + CombatBalanceConfig (sin invasión en exterior ni salas de jefes).")
 end
 
 return EliteEnemyService

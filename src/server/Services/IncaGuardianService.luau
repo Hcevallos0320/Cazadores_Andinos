@@ -12,6 +12,7 @@ local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
@@ -724,25 +725,38 @@ local function spawnGuardian(spawnPos: Vector3, container: Folder): GuardianRig?
 end
 
 function IncaGuardianService.Init()
+	-- DESACTIVADO TEMPORALMENTE: Supay Chamán NO debe spawnear en ninguna parte del mapa todavía.
+	-- Se archiva inactivo en ServerStorage.InactiveNPCs y se limpia cualquier instancia previa en Workspace.
 	task.defer(function()
 		local old = Workspace:FindFirstChild("IncaGuardianArena")
 		if old then
 			old:Destroy()
 		end
-		local container = Instance.new("Folder")
-		container.Name = "IncaGuardianArena"
-		container.Parent = Workspace
-
-		local spawnPos = resolveFloor2SpawnPos()
-		if not spawnPos then
-			warn("[IncaGuardianService] No se encontró BasilicaInteriorChamber para spawnear a Supay Chamán.")
-			return
+		for _, child in ipairs(Workspace:GetDescendants()) do
+			if child:IsA("Model") and (child.Name == "SupayChaman" or child.Name == "SupayChaman_Guardian") then
+				child:Destroy()
+			end
 		end
 
-		activeGuardian = spawnGuardian(spawnPos, container)
-		if activeGuardian then
-			print(string.format("[IncaGuardianService] Supay Chamán (Guardián de la Llave) activo en Piso 2 (%.1f, %.1f, %.1f).", spawnPos.X, spawnPos.Y, spawnPos.Z))
+		local assets = ReplicatedStorage:FindFirstChild("Assets")
+		local enemies = assets and assets:FindFirstChild("Enemies")
+		if enemies then
+			local inactiveFolder = ServerStorage:FindFirstChild("InactiveNPCs")
+			if not inactiveFolder then
+				inactiveFolder = Instance.new("Folder")
+				inactiveFolder.Name = "InactiveNPCs"
+				inactiveFolder.Parent = ServerStorage
+			end
+			for _, name in ipairs({ "SupayChaman", "SupayChaman_Guardian" }) do
+				local tpl = enemies:FindFirstChild(name)
+				if tpl then
+					tpl.Parent = inactiveFolder
+				end
+			end
 		end
+
+		activeGuardian = nil
+		print("[IncaGuardianService] Supay Chamán DESACTIVADO y archivado en ServerStorage.InactiveNPCs (no spawnea en el mapa).")
 	end)
 end
 
