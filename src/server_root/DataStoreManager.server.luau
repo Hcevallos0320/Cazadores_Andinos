@@ -73,6 +73,7 @@ local DEFAULT_DATA: { [string]: any } = {
 	},
 	RedeemedCodes = {},
 	ProcessedPurchaseIds = {},
+	OpenedChests = {},
 	WeaponDamageMult = 1.0,
 	ShieldMaxHPBonus = 0,
 	HasLanternKey = false,

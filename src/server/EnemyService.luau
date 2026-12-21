@@ -431,7 +431,11 @@ local function buildDemonFromTemplate(
 	local displayName = (opts and opts.DisplayName) or computed.Profile.DisplayName
 	local maxHP = (opts and opts.MaxHealth) or computed.MaxHP
 	local coinReward = (opts and opts.CoinReward) or computed.Coins
-	local preferredTemplate = (opts and opts.TemplateName) or (if profileKey == "BellaAurora" then "BellaAurora" else "AyaHuma")
+	local preferredTemplate = (opts and opts.TemplateName)
+		or (if profileKey == "BellaAurora" then "BellaAurora"
+		elseif profileKey == "ElChuzalongo" then "ElChuzalongo"
+		elseif profileKey == "LaDamaTapada" then "LaDamaTapada"
+		else "AyaHuma")
 
 	local template = findDemonTemplate(preferredTemplate)
 	if not template then
@@ -461,7 +465,10 @@ local function buildDemonFromTemplate(
 	visual.Name = "VisualBody"
 	visual.Parent = demon
 
-	local targetH = if profileKey == "BellaAurora" then 8.2 else 11.2
+	local targetH = if profileKey == "BellaAurora" then 8.2
+		elseif profileKey == "ElChuzalongo" then 8.8
+		elseif profileKey == "LaDamaTapada" then 8.4
+		else 11.2
 	if visual:IsA("Model") then
 		visual.PrimaryPart = nil
 		local _, rawSize = visual:GetBoundingBox()
@@ -857,6 +864,8 @@ type DemonAIOpts = {
 	LevelMin: number?,
 	LevelMax: number?,
 	AllowBellaAurora: boolean?,
+	RosterPool: { { Key: CombatBalanceConfig.EnemyProfileKey, Weight: number } }?,
+	GuardingChestId: string?,
 	SkipGroundRaycast: boolean?,
 	RespawnFixed: number?,
 	FloorIndex: number?,
@@ -867,6 +876,21 @@ local function rollZoneEnemySpec(aiOpts: DemonAIOpts?): (CombatBalanceConfig.Ene
 	local minL = (aiOpts and aiOpts.LevelMin) or 1
 	local maxL = (aiOpts and aiOpts.LevelMax) or 3
 	local level = math.random(minL, maxL)
+	if aiOpts and aiOpts.RosterPool and #aiOpts.RosterPool > 0 then
+		local totalW = 0
+		for _, entry in ipairs(aiOpts.RosterPool) do
+			totalW += entry.Weight
+		end
+		local roll = math.random() * totalW
+		local acc = 0
+		for _, entry in ipairs(aiOpts.RosterPool) do
+			acc += entry.Weight
+			if roll <= acc then
+				return entry.Key, level
+			end
+		end
+		return aiOpts.RosterPool[1].Key, level
+	end
 	local allowBella = (aiOpts and aiOpts.AllowBellaAurora == true)
 	-- Variedad equilibrada 50% Aya Huma / 50% Bella Aurora en Interior y Catacumbas
 	local profileKey: CombatBalanceConfig.EnemyProfileKey = if allowBella and math.random() < 0.50 then "BellaAurora" else "AyaHuma"
@@ -889,7 +913,20 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 	local profileKey = (tostring(demon:GetAttribute("EnemyProfile") or "AyaHuma")) :: CombatBalanceConfig.EnemyProfileKey
 	local enemyTypeAttr = tostring(demon:GetAttribute("EnemyType") or profileKey)
 	local isBellaAurora = (enemyTypeAttr == "BellaAurora" or profileKey == "BellaAurora")
-	local vfxTheme = if isBellaAurora then "BellaAurora" else "AyaHuma"
+	local isChuzalongo = (enemyTypeAttr == "ElChuzalongo" or profileKey == "ElChuzalongo")
+	local isDamaTapada = (enemyTypeAttr == "LaDamaTapada" or profileKey == "LaDamaTapada")
+	local vfxTheme = if isBellaAurora then "BellaAurora" elseif isDamaTapada then "BellaAurora" else "AyaHuma"
+	if aiOpts and aiOpts.GuardingChestId then
+		demon:SetAttribute("GuardingChestId", aiOpts.GuardingChestId)
+	end
+	if isDamaTapada and root then
+		local aura = Instance.new("PointLight")
+		aura.Name = "DamaSpectralAura"
+		aura.Color = Color3.fromRGB(145, 92, 238)
+		aura.Brightness = 1.4
+		aura.Range = 12
+		aura.Parent = root
+	end
 	local enemyLevel = tonumber(demon:GetAttribute("EnemyLevel")) or 1
 	local maxHPVal = humanoid.MaxHealth
 	local attackDmg = tonumber(demon:GetAttribute("EnemyDamage")) or (aiOpts and aiOpts.AttackDamage) or Config.Demon.AttackDamage
@@ -993,7 +1030,7 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 		local isReturningHome = false
 		local isAttacking = false
 		local baseWalkSpeed = humanoid.WalkSpeed
-		local chaseSpeed = if isBellaAurora then 19.5 else Config.Demon.ChaseSpeed
+		local chaseSpeed = if isChuzalongo then 20.5 elseif isBellaAurora then 19.5 elseif isDamaTapada then 19.0 else Config.Demon.ChaseSpeed
 		local MELEE_ATTACK_RANGE = 8.2 -- Rango efectivo de ataque cuerpo a cuerpo (7.5..8.5)
 		local MELEE_STOP_DIST = 7.0    -- Distancia de parada estrictamente menor que AttackRange
 
@@ -1635,7 +1672,20 @@ function EnemyService.SpawnCatacombsDemons()
 	print(string.format("[EnemyService] Catacumbas activas: %d Aya Huma + %d Bella Aurora (Nvl 10–20 estricto, omitidos por pared: %d).", countAya, countBella, skippedWall))
 end
 
--- Centro Histórico (calles exteriores): SOLO Aya Huma (Nvl 1..8) respetando regla exterior
+-- Zona Colonial / Centro Histórico (calles + plaza circular): Nvl 25–35, variedad 35% Chuzalongo / 35% Aya Huma / 30% Bella Aurora
+local COLONIAL_ROSTER: { { Key: CombatBalanceConfig.EnemyProfileKey, Weight: number } } = {
+	{ Key = "ElChuzalongo", Weight = 35 },
+	{ Key = "AyaHuma", Weight = 35 },
+	{ Key = "BellaAurora", Weight = 30 },
+}
+
+-- Ciudad Oculta / Subterránea: Nvl 35–45, variedad 45% La Dama Tapada / 30% Chuzalongo / 25% Bella Aurora (0 Aya Huma!)
+local HIDDEN_CITY_ROSTER: { { Key: CombatBalanceConfig.EnemyProfileKey, Weight: number } } = {
+	{ Key = "LaDamaTapada", Weight = 45 },
+	{ Key = "ElChuzalongo", Weight = 30 },
+	{ Key = "BellaAurora", Weight = 25 },
+}
+
 function EnemyService.SpawnCityDemons()
 	local ch = Workspace:FindFirstChild("CentroHistorico")
 	local spawnsFolder = ch and ch:FindFirstChild("CityEnemySpawns")
@@ -1654,28 +1704,112 @@ function EnemyService.SpawnCityDemons()
 	local aiOpts: DemonAIOpts = {
 		LeashRadius = 56,
 		ZoneName = "CentroHistorico",
-		LevelMin = 1,
-		LevelMax = 8,
-		AllowBellaAurora = false,
+		LevelMin = 25,
+		LevelMax = 35,
+		AllowBellaAurora = true,
+		RosterPool = COLONIAL_ROSTER,
 		SkipGroundRaycast = false,
 	}
 
-	local spawned = 0
+	local counts = { ElChuzalongo = 0, AyaHuma = 0, BellaAurora = 0 }
+	local orderedCycle: { CombatBalanceConfig.EnemyProfileKey } = { "ElChuzalongo", "AyaHuma", "BellaAurora" }
+	local idx = 0
 	for _, marker in ipairs(spawnsFolder:GetChildren()) do
-		if marker:IsA("BasePart") and marker:GetAttribute("EnemyType") == "AyaHuma" then
+		if marker:IsA("BasePart") then
+			idx += 1
 			local pos = marker.Position
-			local lvl = math.random(1, 8)
+			local profileKey = orderedCycle[((idx - 1) % #orderedCycle) + 1]
+			local lvl = math.random(25, 35)
 			local demon = buildDemonFromTemplate(pos, container, {
-				ProfileKey = "AyaHuma",
+				ProfileKey = profileKey,
 				Level = lvl,
 				SkipGroundRaycast = false,
 			})
 			runDemonAI(demon, pos, container, aiOpts)
-			spawned += 1
+			counts[profileKey] = (counts[profileKey] or 0) + 1
 		end
 	end
 
-	print(string.format("[EnemyService] Centro Histórico activo: %d Aya Huma (Nvl 1–8 aleatorio).", spawned))
+	print(string.format(
+		"[EnemyService] Zona Colonial activa (Nvl 25–35): %d Chuzalongo + %d Aya Huma + %d Bella Aurora (Total=%d).",
+		counts.ElChuzalongo, counts.AyaHuma, counts.BellaAurora, idx
+	))
+end
+
+function EnemyService.SpawnHiddenCityDemons()
+	local spawnsFolder = Workspace:FindFirstChild("CiudadOculta_EnemySpawns")
+	if not spawnsFolder then
+		return
+	end
+
+	local oldHidden = Workspace:FindFirstChild("CiudadOcultaEnemies")
+	if oldHidden then
+		oldHidden:Destroy()
+	end
+	local container = Instance.new("Folder")
+	container.Name = "CiudadOcultaEnemies"
+	container.Parent = Workspace
+
+	local aiOpts: DemonAIOpts = {
+		LeashRadius = 44,
+		ZoneName = "CiudadOculta",
+		LevelMin = 35,
+		LevelMax = 45,
+		AllowBellaAurora = true,
+		RosterPool = HIDDEN_CITY_ROSTER,
+		SkipGroundRaycast = true,
+	}
+
+	-- Ciclo inicial garantizando ~45% La Dama Tapada, ~30% El Chuzalongo, ~25% Bella Aurora (0 Aya Huma!)
+	local initialCycle: { CombatBalanceConfig.EnemyProfileKey } = {
+		"LaDamaTapada", "ElChuzalongo", "LaDamaTapada", "BellaAurora", "ElChuzalongo",
+		"LaDamaTapada", "BellaAurora", "LaDamaTapada", "ElChuzalongo", "LaDamaTapada",
+	}
+	local counts = { LaDamaTapada = 0, ElChuzalongo = 0, BellaAurora = 0, AyaHuma = 0 }
+	local idx = 0
+	for _, marker in ipairs(spawnsFolder:GetChildren()) do
+		if marker:IsA("BasePart") then
+			idx += 1
+			local pos = marker.Position
+			local profileKey = initialCycle[((idx - 1) % #initialCycle) + 1]
+			local lvl = math.random(35, 45)
+			local demon = buildDemonFromTemplate(pos, container, {
+				ProfileKey = profileKey,
+				Level = lvl,
+				SkipGroundRaycast = true,
+			})
+			runDemonAI(demon, pos, container, aiOpts)
+			counts[profileKey] = (counts[profileKey] or 0) + 1
+		end
+	end
+
+	print(string.format(
+		"[EnemyService] Ciudad Oculta activa (Nvl 35–45): %d La Dama Tapada + %d El Chuzalongo + %d Bella Aurora (0 Aya Huma, Total=%d).",
+		counts.LaDamaTapada, counts.ElChuzalongo, counts.BellaAurora, idx
+	))
+end
+
+function EnemyService.SpawnChestGuardian(chestId: string, spawnPos: Vector3, zoneName: string, levelMin: number, levelMax: number, container: Folder): Model
+	local roster = if zoneName == "CiudadOculta" then HIDDEN_CITY_ROSTER else COLONIAL_ROSTER
+	local aiOpts: DemonAIOpts = {
+		LeashRadius = 16,
+		ZoneName = zoneName,
+		LevelMin = levelMin,
+		LevelMax = levelMax,
+		AllowBellaAurora = true,
+		RosterPool = roster,
+		GuardingChestId = chestId,
+		SkipGroundRaycast = (zoneName == "CiudadOculta"),
+	}
+	local profileKey, lvl = rollZoneEnemySpec(aiOpts)
+	local demon = buildDemonFromTemplate(spawnPos, container, {
+		ProfileKey = profileKey,
+		Level = lvl,
+		SkipGroundRaycast = (zoneName == "CiudadOculta"),
+	})
+	demon:SetAttribute("GuardingChestId", chestId)
+	runDemonAI(demon, spawnPos, container, aiOpts)
+	return demon
 end
 
 -- Modo Showcase: invoca 2 esqueletos de demostración junto a una Bella Aurora (sin loot/XP, se limpian al salir)

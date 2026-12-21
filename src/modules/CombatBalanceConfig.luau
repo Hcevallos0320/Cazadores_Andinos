@@ -9,7 +9,7 @@
 local CombatBalanceConfig = {}
 
 export type EnemyRank = "Normal" | "MiniBoss" | "Boss"
-export type EnemyProfileKey = "AyaHuma" | "BellaAurora" | "MinijefeSalaLlave" | "JefeCatacumbas"
+export type EnemyProfileKey = "AyaHuma" | "BellaAurora" | "ElChuzalongo" | "LaDamaTapada" | "MinijefeSalaLlave" | "JefeCatacumbas" | "SupayChaman"
 
 export type EnemyProfile = {
 	Key: EnemyProfileKey,
@@ -122,6 +122,62 @@ CombatBalanceConfig.ENEMY_PROFILES = {
 		RespawnMin = 22,
 		RespawnMax = 30,
 	},
+	ElChuzalongo = {
+		Key = "ElChuzalongo",
+		DisplayName = "El Chuzalongo",
+		Rank = "Normal",
+		FixedLevel = nil,
+		BaseHP = 72,
+		BaseDMG = 12,
+		HPMult = 1.0,
+		DMGMult = 1.0,
+		BaseXP = 30,
+		BaseCoins = 18,
+		RewardMult = 1.0,
+		WalkSpeed = 16.5,
+		ChaseSpeed = 20.5,
+		StunImmuneBasic = false,
+		RespawnMin = 22,
+		RespawnMax = 30,
+	},
+	LaDamaTapada = {
+		Key = "LaDamaTapada",
+		DisplayName = "La Dama Tapada",
+		Rank = "Normal",
+		FixedLevel = nil,
+		BaseHP = 82,
+		BaseDMG = 15,
+		HPMult = 1.0,
+		DMGMult = 1.0,
+		BaseXP = 36,
+		BaseCoins = 22,
+		RewardMult = 1.0,
+		WalkSpeed = 15.5,
+		ChaseSpeed = 19.0,
+		StunImmuneBasic = false,
+		RespawnMin = 24,
+		RespawnMax = 32,
+	},
+	SupayChaman = {
+		Key = "SupayChaman",
+		DisplayName = "Supay Chamán — Señor de la Ceniza",
+		Rank = "MiniBoss",
+		FixedLevel = 45,
+		BaseHP = 88,
+		BaseDMG = 13,
+		HPMult = 5.5,
+		DMGMult = 1.65,
+		BaseXP = 65,
+		BaseCoins = 50,
+		RewardMult = 6.0,
+		WalkSpeed = 17.5,
+		ChaseSpeed = 19.5,
+		StunImmuneBasic = true,
+		RageThreshold = 0.45,
+		RageSpeedMult = 1.15,
+		RespawnMin = 150,
+		RespawnMax = 210,
+	},
 	MinijefeSalaLlave = {
 		Key = "MinijefeSalaLlave",
 		DisplayName = "La Tunda — Acechadora Carmesí",
@@ -165,6 +221,9 @@ CombatBalanceConfig.ENEMY_PROFILES = {
 CombatBalanceConfig.PLAYER_DEFENSE_CAP = 0.55
 CombatBalanceConfig.REWARD_DAMAGE_SHARE_MIN = 0.15
 CombatBalanceConfig.TEST_FREE_MODE = false
+CombatBalanceConfig.SUPAY_CHAMAN_ENABLED = false
+CombatBalanceConfig.CHEST_GOLD_REWARD = 5
+CombatBalanceConfig.CHEST_COOLDOWN_SECONDS = 86400
 
 -- ============================================================================
 -- 2. FÓRMULAS EXACTAS POR NIVEL (L)

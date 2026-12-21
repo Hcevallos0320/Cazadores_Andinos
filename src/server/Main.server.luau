@@ -27,6 +27,8 @@ local EnemyRewardService = require(script.Parent:WaitForChild("Services"):WaitFo
 local ForgeService = require(script.Parent:WaitForChild("Services"):WaitForChild("ForgeService"))
 local ShowcaseService = require(script.Parent:WaitForChild("Services"):WaitForChild("ShowcaseService"))
 local MonetizationService = require(script.Parent:WaitForChild("Services"):WaitForChild("MonetizationService"))
+local ChestAndTempleService = require(script.Parent:WaitForChild("Services"):WaitForChild("ChestAndTempleService"))
+local SupayTempleBossService = require(script.Parent:WaitForChild("Services"):WaitForChild("SupayTempleBossService"))
 
 print("=== [Cazadores Andinos] Iniciando Escena Base Blindada ===")
 
@@ -65,6 +67,9 @@ safeRun("EnemyService.SpawnPlazaDemons", EnemyService.SpawnPlazaDemons)
 safeRun("EnemyService.SpawnInteriorDemons", EnemyService.SpawnInteriorDemons)
 safeRun("EnemyService.SpawnCatacombsDemons", EnemyService.SpawnCatacombsDemons)
 safeRun("EnemyService.SpawnCityDemons", EnemyService.SpawnCityDemons)
+safeRun("EnemyService.SpawnHiddenCityDemons", EnemyService.SpawnHiddenCityDemons)
+safeRun("ChestAndTempleService.Init", ChestAndTempleService.Init)
+safeRun("SupayTempleBossService.Init", SupayTempleBossService.Init)
 safeRun("BossService.Init", BossService.Init)
 safeRun("VolcanoService.Init", VolcanoService.Init)
 safeRun("ProgressionService.Init", ProgressionService.Init)
