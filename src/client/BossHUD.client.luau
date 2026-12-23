@@ -100,24 +100,28 @@ Remotes.Get("BossHUDUpdate").OnClientEvent:Connect(function(data: { [string]: an
 	end
 
 	gui.Enabled = true
-	local hp = tonumber(data.Health) or 0
-	local maxHp = math.max(1, tonumber(data.MaxHealth) or 3000)
+	local hp = tonumber(data.Health) or tonumber(data.HP) or 0
+	local maxHp = math.max(1, tonumber(data.MaxHealth) or tonumber(data.MaxHP) or 3000)
 	local ratio = math.clamp(hp / maxHp, 0, 1)
 	local phase = tonumber(data.Phase) or 1
+	local bossName = tostring(data.Name or data.BossName or "IWIA — SEÑOR DEL ABISMO")
 
-	title.Text = tostring(data.Name or "IWIA — SEÑOR DEL ABISMO")
+	title.Text = bossName
 	hpLabel.Text = string.format("%d / %d", hp, maxHp)
 
 	if data.Defeated then
 		phaseBadge.Text = "DERROTADO"
 		phaseBadge.TextColor3 = Color3.fromRGB(255, 215, 90)
-		title.Text = tostring(data.Name or "JEFE") .. " — DERROTADO"
+		title.Text = bossName .. " — DERROTADO"
 	elseif phase == 2 then
-		phaseBadge.Text = "FASE II — FURIA DE IWIA"
+		local defaultP2 = if string.find(string.upper(bossName), "SUPAY", 1, true)
+			then "FASE II — UKU PACHA (IMBLOQUEABLE)"
+			else "FASE II — FURIA DE IWIA"
+		phaseBadge.Text = tostring(data.PhaseTitle or defaultP2)
 		phaseBadge.TextColor3 = Color3.fromRGB(255, 110, 65)
 		barFill.BackgroundColor3 = Color3.fromRGB(235, 110, 32)
 	else
-		phaseBadge.Text = "FASE I"
+		phaseBadge.Text = tostring(data.PhaseTitle or "FASE I")
 		phaseBadge.TextColor3 = Color3.fromRGB(220, 180, 110)
 		barFill.BackgroundColor3 = Color3.fromRGB(190, 28, 38)
 	end

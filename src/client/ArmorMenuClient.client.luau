@@ -6,6 +6,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 local ArmorCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ArmorCatalog"))
@@ -24,34 +25,11 @@ local selectedId = ArmorCatalog.List[1].Id
 local gui = Instance.new("ScreenGui")
 gui.Name = "ArmorMenuHUD"
 gui.ResetOnSpawn = false
-gui.DisplayOrder = 35
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 14
 gui.Parent = playerGui
 
--- Botón compacto bajo el panel superior izquierdo
-local openBtn = Instance.new("TextButton")
-openBtn.Name = "OpenArmorMenuBtn"
-openBtn.Size = UDim2.new(0, 146, 0, 30)
-openBtn.Position = UDim2.new(0, 18, 0, 138)
-openBtn.BackgroundColor3 = Color3.fromRGB(22, 18, 24)
-openBtn.BackgroundTransparency = 0.12
-openBtn.Font = Enum.Font.GothamBold
-openBtn.TextSize = 12
-openBtn.TextColor3 = Color3.fromRGB(240, 205, 130)
-openBtn.Text = "ARMADURAS  [K]"
-openBtn.Parent = gui
-Instance.new("UICorner", openBtn).CornerRadius = UDim.new(0, 7)
-local openStroke = Instance.new("UIStroke")
-openStroke.Color = Color3.fromRGB(185, 145, 70)
-openStroke.Thickness = 1.3
-openStroke.Parent = openBtn
-
--- Ocultar botón mientras la Pantalla de Título esté activa
-RunService.Heartbeat:Connect(function()
-	local titleUI = playerGui:FindFirstChild("TitleScreenUI")
-	openBtn.Visible = (titleUI == nil)
-end)
-
--- Ventana modal principal
+-- Ventana modal principal (sincronizada con ActiveMenuPanel == "Armors" desde HUDClient o tecla [K])
 local modal = Instance.new("Frame")
 modal.Name = "ArmorModal"
 modal.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -62,6 +40,9 @@ modal.BackgroundTransparency = 0.04
 modal.BorderSizePixel = 0
 modal.Visible = false
 modal.Parent = gui
+local modalScale = Instance.new("UIScale")
+modalScale.Scale = 1
+modalScale.Parent = modal
 Instance.new("UICorner", modal).CornerRadius = UDim.new(0, 12)
 local modalStroke = Instance.new("UIStroke")
 modalStroke.Color = Color3.fromRGB(195, 148, 68)
@@ -424,26 +405,64 @@ tabPremium.MouseButton1Click:Connect(function()
 	refreshUI()
 end)
 
-local function toggleModal()
-	local titleUI = playerGui:FindFirstChild("TitleScreenUI")
-	if titleUI then
-		return
-	end
-	modal.Visible = not modal.Visible
-	if modal.Visible then
+local openTween: Tween? = nil
+local function applyModalVisibility(show: boolean)
+	if show then
+		if playerGui:FindFirstChild("TitleScreenUI") or player:GetAttribute("TitleScreenActive") == true then
+			player:SetAttribute("ActiveMenuPanel", "")
+			return
+		end
+		local focusId = tostring(player:GetAttribute("ArmorFocusId") or "")
+		if focusId ~= "" then
+			local fDef = ArmorCatalog.Get(focusId)
+			if fDef then
+				currentTab = fDef.Tier
+				selectedId = fDef.Id
+			end
+			player:SetAttribute("ArmorFocusId", "")
+		end
+		modal.Visible = true
 		armorActionRemote:FireServer({ Action = "RequestSync" })
 		refreshUI()
+		if openTween then
+			openTween:Cancel()
+		end
+		modalScale.Scale = 0.92
+		openTween = TweenService:Create(modalScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+			Scale = 1,
+		})
+		openTween:Play()
+	else
+		modal.Visible = false
 	end
 end
 
-openBtn.MouseButton1Click:Connect(toggleModal)
+local function syncFromAttribute()
+	local isArmors = (tostring(player:GetAttribute("ActiveMenuPanel") or "") == "Armors")
+	if modal.Visible ~= isArmors then
+		applyModalVisibility(isArmors)
+	end
+end
+
+player:GetAttributeChangedSignal("ActiveMenuPanel"):Connect(syncFromAttribute)
+syncFromAttribute()
+
 closeBtn.MouseButton1Click:Connect(function()
-	modal.Visible = false
+	player:SetAttribute("ActiveMenuPanel", "")
 end)
 
-UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-	if not gameProcessed and input.KeyCode == Enum.KeyCode.K then
-		toggleModal()
+UserInputService.InputBegan:Connect(function(input: InputObject)
+	if UserInputService:GetFocusedTextBox() then
+		return
+	end
+	if playerGui:FindFirstChild("TitleScreenUI") or player:GetAttribute("TitleScreenActive") == true then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.K then
+		local active = tostring(player:GetAttribute("ActiveMenuPanel") or "")
+		player:SetAttribute("ActiveMenuPanel", if active == "Armors" then "" else "Armors")
+	elseif input.KeyCode == Enum.KeyCode.Escape and modal.Visible then
+		player:SetAttribute("ActiveMenuPanel", "")
 	end
 end)
 

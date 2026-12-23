@@ -163,6 +163,44 @@ function PlayerDataService.PushLiveServicesToSession(player: Player)
 			end
 		end
 	end
+
+	-- Sincronizar llaves, jefes derrotados y armaduras desbloqueadas desde ArmorService
+	if player:GetAttribute("HasLanternKey") == true then
+		data.HasLanternKey = true
+		if type(data.KeyItems) ~= "table" then
+			data.KeyItems = {}
+		end
+		data.KeyItems.LlaveBasilica = true
+	end
+	if player:GetAttribute("DefeatedSupayChaman") == true then
+		data.DefeatedSupayChaman = true
+	end
+	if player:GetAttribute("DefeatedLaTunda") == true then
+		data.DefeatedLaTunda = true
+	end
+	if player:GetAttribute("DefeatedArchonBoss") == true then
+		data.DefeatedArchonBoss = true
+	end
+	local unlockedArmors, eqFromArmorSvc = ArmorService.ExportData(player)
+	if type(data.OwnedArmors) ~= "table" then
+		data.OwnedArmors = { "PeregrinoParamo" }
+	end
+	for _, aid in ipairs(unlockedArmors) do
+		local found = false
+		for _, existing in ipairs(data.OwnedArmors) do
+			if existing == aid then
+				found = true
+				break
+			end
+		end
+		if not found then
+			table.insert(data.OwnedArmors, aid)
+		end
+	end
+	if type(eqFromArmorSvc) == "string" and eqFromArmorSvc ~= "" then
+		data.EquippedArmor = eqFromArmorSvc
+	end
+
 	PlayerDataService.CommitData(player, data)
 end
 
@@ -209,6 +247,8 @@ function PlayerDataService.LoadPlayer(player: Player)
 	player:SetAttribute("HasLanternKey", hasKey)
 	player:SetAttribute("HasBasilicaKey", hasKey)
 	player:SetAttribute("UnlockedTundaChamber", data.UnlockedTundaChamber == true)
+	player:SetAttribute("DefeatedSupayChaman", data.DefeatedSupayChaman == true)
+	player:SetAttribute("DefeatedLaTunda", data.DefeatedLaTunda == true or (type(data.Quests) == "table" and data.Quests.TowerStalker == "Completed"))
 	player:SetAttribute("DefeatedArchonBoss", data.DefeatedArchonBoss == true)
 
 	-- 2. Monedas y bajas
@@ -414,7 +454,9 @@ function PlayerDataService.GrantArmor(player: Player, armorId: string, autoEquip
 		player:SetAttribute("EquippedArmorSub", al.Sub)
 		player:SetAttribute("ArmorMaxHPBonus", effA.MaxHPBonus)
 		player:SetAttribute("ArmorDefenseBonus", effA.DefenseBonus)
-		ProgressionService.RefreshCharacterStats(player, false)
+		PlayerDataService.CommitData(player, data)
+		ArmorService.RefreshEquippedVisualAndStats(player, armorId, effA.MaxHPBonus, effA.DefenseBonus)
+		return
 	end
 	PlayerDataService.CommitData(player, data)
 end
@@ -463,8 +505,8 @@ function PlayerDataService.EquipArmor(player: Player, armorId: string): boolean
 	player:SetAttribute("EquippedArmorSub", al.Sub)
 	player:SetAttribute("ArmorMaxHPBonus", effA.MaxHPBonus)
 	player:SetAttribute("ArmorDefenseBonus", effA.DefenseBonus)
-	ProgressionService.RefreshCharacterStats(player, false)
 	PlayerDataService.CommitData(player, data)
+	ArmorService.RefreshEquippedVisualAndStats(player, armorId, effA.MaxHPBonus, effA.DefenseBonus)
 	return true
 end
 

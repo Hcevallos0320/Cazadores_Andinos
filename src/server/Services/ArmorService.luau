@@ -7,8 +7,10 @@ local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
 
 local ArmorCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ArmorCatalog"))
+local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 local ProgressionService = require(script.Parent:WaitForChild("ProgressionService"))
@@ -32,6 +34,68 @@ local function getState(player: Player): PlayerArmorState
 		stateByPlayer[player] = st
 	end
 	return st
+end
+
+local function pushUnlocksToSessionData(player: Player, st: PlayerArmorState, updateEquipped: boolean?)
+	local api = ServerStorage:FindFirstChild("PlayerDataAPI")
+	local getFn = api and api:FindFirstChild("GetData")
+	local commitFn = api and api:FindFirstChild("CommitData")
+	local syncFn = api and api:FindFirstChild("SyncUI")
+	if not (getFn and getFn:IsA("BindableFunction") and commitFn and commitFn:IsA("BindableFunction")) then
+		return
+	end
+	local data = getFn:Invoke(player)
+	if type(data) ~= "table" then
+		return
+	end
+	local changed = false
+	if type(data.OwnedArmors) ~= "table" then
+		data.OwnedArmors = { "PeregrinoParamo" }
+		changed = true
+	end
+	if type(data.ArmorLevels) ~= "table" then
+		data.ArmorLevels = {}
+		changed = true
+	end
+	-- Importar primero armaduras ya compradas en tienda/inventario hacia ArmorService
+	for _, ownedId in ipairs(data.OwnedArmors) do
+		if type(ownedId) == "string" and ArmorCatalog.Get(ownedId) and not st.Unlocked[ownedId] then
+			st.Unlocked[ownedId] = true
+		end
+	end
+	-- Exportar armaduras desbloqueadas en ArmorService hacia SessionData.OwnedArmors
+	for unlockedId, isOwned in pairs(st.Unlocked) do
+		if isOwned then
+			local found = false
+			for _, existing in ipairs(data.OwnedArmors) do
+				if existing == unlockedId then
+					found = true
+					break
+				end
+			end
+			if not found then
+				table.insert(data.OwnedArmors, unlockedId)
+				changed = true
+			end
+			if type(data.ArmorLevels[unlockedId]) ~= "table" then
+				data.ArmorLevels[unlockedId] = { Tier = 1, Sub = 0 }
+				changed = true
+			end
+		end
+	end
+	if updateEquipped then
+		local nextEq = if st.Equipped ~= "" then st.Equipped else "PeregrinoParamo"
+		if data.EquippedArmor ~= nextEq then
+			data.EquippedArmor = nextEq
+			changed = true
+		end
+	end
+	if changed then
+		commitFn:Invoke(player, data)
+		if syncFn and syncFn:IsA("BindableFunction") then
+			syncFn:Invoke(player)
+		end
+	end
 end
 
 local function checkAutoUnlocks(player: Player, st: PlayerArmorState)
@@ -69,6 +133,8 @@ local function checkAutoUnlocks(player: Player, st: PlayerArmorState)
 			end
 		end
 	end
+
+	pushUnlocksToSessionData(player, st, false)
 end
 
 local function syncToClient(player: Player)
@@ -477,29 +543,47 @@ local function attachArmorVisuals(player: Player, armorId: string)
 	ArmorService.ApplyArmorVisual(player, player.Character, armorId)
 end
 
+local function triggerAsyncSave(player: Player)
+	task.spawn(function()
+		local api = ServerStorage:FindFirstChild("PlayerDataAPI")
+		local saveFn = api and api:FindFirstChild("ForceSave")
+		if saveFn and saveFn:IsA("BindableFunction") then
+			pcall(function()
+				saveFn:Invoke(player)
+			end)
+		end
+	end)
+end
+
 local function applyArmorAttributes(player: Player, armorId: string)
+	local effectiveId = if armorId ~= "" then armorId else "PeregrinoParamo"
 	local def = if armorId ~= "" then ArmorCatalog.Get(armorId) else nil
 	local hpBonus = if def then def.Stats.BonusHP else 0
 	local defBonus = if def then def.Stats.BonusDefense else 0
-	player:SetAttribute("EquippedArmor", armorId)
-	player:SetAttribute("ArmorBonusHP", hpBonus)
-	player:SetAttribute("ArmorMaxHPBonus", hpBonus)
-	player:SetAttribute("ArmorBonusStamina", if def then def.Stats.BonusStamina else 0)
-	player:SetAttribute("ArmorBonusDefense", defBonus)
-	player:SetAttribute("ArmorDefenseBonus", defBonus)
-	player:SetAttribute("ArmorBonusSkillDmg", if def then def.Stats.BonusSkillDmg else 0)
-	player:SetAttribute("ArmorSkillCDR", if def then def.Stats.SkillCooldownReduction else 0)
-	ProgressionService.RefreshCharacterStats(player, false)
-	attachArmorVisuals(player, armorId)
+	local tier, sub = 1, 0
 
-	-- Sincronizar también con ServerStorage.PlayerDataAPI (DataStoreManager)
-	local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
+	local api = ServerStorage:FindFirstChild("PlayerDataAPI")
 	local getFn = api and api:FindFirstChild("GetData")
 	local commitFn = api and api:FindFirstChild("CommitData")
-	if getFn and getFn:IsA("BindableFunction") and commitFn and commitFn:IsA("BindableFunction") then
+	local syncFn = api and api:FindFirstChild("SyncUI")
+	if getFn and getFn:IsA("BindableFunction") then
 		local data = getFn:Invoke(player)
 		if type(data) == "table" then
-			data.EquippedArmor = if armorId ~= "" then armorId else "PeregrinoParamo"
+			if type(data.ArmorLevels) ~= "table" then
+				data.ArmorLevels = {}
+			end
+			local al = CombatBalanceConfig.NormalizeEquipmentLevel(data.ArmorLevels[effectiveId])
+			data.ArmorLevels[effectiveId] = al
+			tier, sub = al.Tier, al.Sub
+			if def then
+				local eff = CombatBalanceConfig.ComputeEffectiveArmorStats({
+					MaxHPBonus = def.Stats.BonusHP,
+					DefenseBonus = def.Stats.BonusDefense,
+				}, tier, sub)
+				hpBonus = eff.MaxHPBonus
+				defBonus = eff.DefenseBonus
+			end
+			data.EquippedArmor = effectiveId
 			if type(data.OwnedArmors) ~= "table" then
 				data.OwnedArmors = { "PeregrinoParamo" }
 			end
@@ -517,11 +601,33 @@ local function applyArmorAttributes(player: Player, armorId: string)
 						if not found then
 							table.insert(data.OwnedArmors, unlockedId)
 						end
+						if type(data.ArmorLevels[unlockedId]) ~= "table" then
+							data.ArmorLevels[unlockedId] = { Tier = 1, Sub = 0 }
+						end
 					end
 				end
 			end
-			commitFn:Invoke(player, data)
+			if commitFn and commitFn:IsA("BindableFunction") then
+				commitFn:Invoke(player, data)
+			end
 		end
+	end
+
+	player:SetAttribute("EquippedArmor", effectiveId)
+	player:SetAttribute("EquippedArmorTier", tier)
+	player:SetAttribute("EquippedArmorSub", sub)
+	player:SetAttribute("ArmorBonusHP", hpBonus)
+	player:SetAttribute("ArmorMaxHPBonus", hpBonus)
+	player:SetAttribute("ArmorBonusStamina", if def then def.Stats.BonusStamina else 0)
+	player:SetAttribute("ArmorBonusDefense", defBonus)
+	player:SetAttribute("ArmorDefenseBonus", defBonus)
+	player:SetAttribute("ArmorBonusSkillDmg", if def then def.Stats.BonusSkillDmg else 0)
+	player:SetAttribute("ArmorSkillCDR", if def then def.Stats.SkillCooldownReduction else 0)
+	ProgressionService.RefreshCharacterStats(player, false)
+	attachArmorVisuals(player, effectiveId)
+
+	if syncFn and syncFn:IsA("BindableFunction") then
+		syncFn:Invoke(player)
 	end
 end
 
@@ -618,6 +724,7 @@ function ArmorService.GrantUnlock(player: Player, armorId: string)
 	end
 	st.Unlocked[armorId] = true
 	syncToClient(player)
+	triggerAsyncSave(player)
 	Remotes.Get("VendorNotify"):FireClient(player, {
 		Text = string.format("¡Armadura Desbloqueada: %s! (Ábrela con [K])", def.Name),
 		Success = true,
@@ -645,6 +752,7 @@ function ArmorService.Init()
 			st.Equipped = ""
 			applyArmorAttributes(player, "")
 			syncToClient(player)
+			triggerAsyncSave(player)
 			notify:FireClient(player, { Text = "Armadura desequipada.", Success = true })
 			return
 		end
@@ -665,6 +773,7 @@ function ArmorService.Init()
 			st.Equipped = armorId
 			applyArmorAttributes(player, armorId)
 			syncToClient(player)
+			triggerAsyncSave(player)
 			notify:FireClient(player, {
 				Text = string.format("¡Equipaste %s!", def.Name),
 				Success = true,
@@ -684,6 +793,7 @@ function ArmorService.Init()
 			st.Equipped = armorId
 			applyArmorAttributes(player, armorId)
 			syncToClient(player)
+			triggerAsyncSave(player)
 			notify:FireClient(player, {
 				Text = string.format("¡Desbloqueaste y equipaste %s!", def.Name),
 				Success = true,
@@ -693,6 +803,7 @@ function ArmorService.Init()
 				st.Equipped = armorId
 				applyArmorAttributes(player, armorId)
 				syncToClient(player)
+				triggerAsyncSave(player)
 				return
 			end
 			if def.GamePassId and def.GamePassId > 0 then
@@ -703,6 +814,7 @@ function ArmorService.Init()
 				st.Equipped = armorId
 				applyArmorAttributes(player, armorId)
 				syncToClient(player)
+				triggerAsyncSave(player)
 				notify:FireClient(player, {
 					Text = string.format("[Modo Prueba Studio] ¡%s desbloqueada y equipada!", def.Name),
 					Success = true,
@@ -727,6 +839,7 @@ function ArmorService.Init()
 				st.Equipped = def.Id
 				applyArmorAttributes(player, def.Id)
 				syncToClient(player)
+				triggerAsyncSave(player)
 				Remotes.Get("VendorNotify"):FireClient(player, {
 					Text = string.format("¡Compra completada! %s equipada.", def.Name),
 					Success = true,

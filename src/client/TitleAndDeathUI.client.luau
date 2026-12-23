@@ -17,8 +17,21 @@ local playerGui = player:WaitForChild("PlayerGui")
 -- UTILIDADES
 -- ============================================================================
 
+local HUD_GUI_NAMES = {
+	"CazadoresHUD",
+	"CazadoresModals",
+	"ProgressionHUD",
+	"ArmorMenuHUD",
+	"MissionTrackerHUD",
+}
+
 local function setHUDVisible(visible: boolean)
-	for _, name in ipairs({ "CazadoresHUD", "ProgressionHUD" }) do
+	player:SetAttribute("TitleScreenActive", not visible)
+	player:SetAttribute("HideBottomDock", not visible)
+	if not visible then
+		player:SetAttribute("ActiveMenuPanel", "")
+	end
+	for _, name in ipairs(HUD_GUI_NAMES) do
 		local g = playerGui:FindFirstChild(name)
 		if g and g:IsA("ScreenGui") then
 			g.Enabled = visible
@@ -34,7 +47,8 @@ local function setPlayerFrozen(frozen: boolean)
 		root.Anchored = frozen
 	end
 	if hum then
-		hum.WalkSpeed = if frozen then 0 else 16
+		local wsMult = tonumber(player:GetAttribute("WeaponWalkSpeedMult")) or 1
+		hum.WalkSpeed = if frozen then 0 else (16 * wsMult)
 		hum.JumpPower = if frozen then 0 else 50
 	end
 end
@@ -683,6 +697,7 @@ local function setupDeathScreen()
 	local emberConn: RBXScriptConnection? = nil
 
 	local function showDeathOverlay()
+		player:SetAttribute("ActiveMenuPanel", "")
 		-- Si La Dama Tapada está mostrando su cinemática de terror (1.8 s), esperar a que termine
 		local damaGui = playerGui:FindFirstChild("DamaTapadaCinematicUI")
 		if damaGui and damaGui:IsA("ScreenGui") and damaGui.Enabled then

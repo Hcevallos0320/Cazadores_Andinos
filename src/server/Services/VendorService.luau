@@ -204,6 +204,7 @@ do
 	-- Mantener PeregrinoParamo (inicial gratis) al principio
 	table.insert(armorItems, CATALOG.Shields[1])
 	for _, aDef in ipairs(ArmorCatalog.List) do
+		local isPrem = (aDef.Tier == "Premium")
 		local eco = REAL_ARMOR_SHOP_ECONOMY[aDef.Id] or { Rarity = "Rare", Price = 1250, MaterialCost = { Plata = 8 } }
 		table.insert(armorItems, {
 			Id = "armor_" .. aDef.Id,
@@ -211,11 +212,13 @@ do
 			Description = aDef.Lore,
 			Substats = formatArmorSubstatsSummary(aDef),
 			Rarity = eco.Rarity,
-			Price = eco.Price,
+			IsRobux = if isPrem then true else nil,
+			GamepassId = if isPrem then (aDef.GamePassId or 0) else nil,
+			Price = if isPrem then (aDef.RobuxPrice or 399) else eco.Price,
 			Category = "Shields",
 			Color = aDef.AccentColor,
 			ArmorId = aDef.Id,
-			MaterialCost = eco.MaterialCost,
+			MaterialCost = if isPrem then nil else eco.MaterialCost,
 		})
 	end
 	-- Mantener los 2 escudos al final
@@ -548,20 +551,60 @@ local function handlePurchase(player: Player, rawItemId: unknown)
 		return
 	end
 
-	-- Armas Premium ROBUX con Gamepass configurado (> 0)
-	if item.WeaponId and item.IsRobux and item.GamepassId and item.GamepassId > 0 then
-		local okPass, ownsPass = pcall(function()
-			return MarketplaceService:UserOwnsGamePassAsync(player.UserId, item.GamepassId :: number)
-		end)
-		if okPass and ownsPass then
-			PlayerDataService.GrantWeapon(player, item.WeaponId, true)
-			CombatService.ApplyEquippedLoadout(player)
-			task.spawn(PlayerDataService.ForceSave, player)
-			notify:FireClient(player, { Text = "¡Arma Celestial equipada: " .. item.Name .. "!", Success = true })
-		else
-			MarketplaceService:PromptGamePassPurchase(player, item.GamepassId :: number)
+	-- Armas y Armaduras Premium ROBUX (nunca se compran con monedas normales)
+	if item.IsRobux then
+		local gpId = tonumber(item.GamepassId) or 0
+		if item.WeaponId then
+			if gpId > 0 then
+				local okPass, ownsPass = pcall(function()
+					return MarketplaceService:UserOwnsGamePassAsync(player.UserId, gpId)
+				end)
+				if okPass and ownsPass then
+					PlayerDataService.GrantWeapon(player, item.WeaponId, true)
+					CombatService.ApplyEquippedLoadout(player)
+					task.spawn(PlayerDataService.ForceSave, player)
+					Remotes.Get("VendorOpen"):FireClient(player, buildVendorPayload(player, "Weapons", true))
+					notify:FireClient(player, { Text = "¡Arma Celestial equipada: " .. item.Name .. "!", Success = true })
+				else
+					MarketplaceService:PromptGamePassPurchase(player, gpId)
+				end
+			elseif RunService:IsStudio() then
+				PlayerDataService.GrantWeapon(player, item.WeaponId, true)
+				CombatService.ApplyEquippedLoadout(player)
+				task.spawn(PlayerDataService.ForceSave, player)
+				Remotes.Get("VendorOpen"):FireClient(player, buildVendorPayload(player, "Weapons", true))
+				notify:FireClient(player, { Text = "[Modo Prueba Studio] ¡Arma Celestial equipada: " .. item.Name .. "!", Success = true })
+			else
+				notify:FireClient(player, { Text = "Próximamente disponible con Robux al publicar el GamePass.", Success = false })
+			end
+			return
+		elseif item.ArmorId then
+			if gpId > 0 then
+				local okPass, ownsPass = pcall(function()
+					return MarketplaceService:UserOwnsGamePassAsync(player.UserId, gpId)
+				end)
+				if okPass and ownsPass then
+					PlayerDataService.GrantArmor(player, item.ArmorId, true)
+					ArmorService.GrantUnlock(player, item.ArmorId)
+					CombatService.ApplyEquippedLoadout(player)
+					task.spawn(PlayerDataService.ForceSave, player)
+					Remotes.Get("VendorOpen"):FireClient(player, buildVendorPayload(player, "Shields", true))
+					notify:FireClient(player, { Text = "¡Armadura Premium equipada: " .. item.Name .. "!", Success = true })
+				else
+					MarketplaceService:PromptGamePassPurchase(player, gpId)
+				end
+			elseif RunService:IsStudio() then
+				PlayerDataService.GrantArmor(player, item.ArmorId, true)
+				ArmorService.GrantUnlock(player, item.ArmorId)
+				CombatService.ApplyEquippedLoadout(player)
+				task.spawn(PlayerDataService.ForceSave, player)
+				Remotes.Get("VendorOpen"):FireClient(player, buildVendorPayload(player, "Shields", true))
+				notify:FireClient(player, { Text = "[Modo Prueba Studio] ¡Armadura Premium equipada: " .. item.Name .. "!", Success = true })
+			else
+				notify:FireClient(player, { Text = "Configura el GamePassId real en ArmorCatalog.luau al publicar en Roblox.", Success = false })
+			end
+			return
 		end
-		return
 	end
 
 	-- Verificar Materiales requeridos en SessionData (PlayerDataAPI.GetData) antes de descontar monedas
