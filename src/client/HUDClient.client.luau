@@ -76,7 +76,7 @@ end
 local blurTween: Tween? = nil
 local function updateMenuBlur()
 	local active = tostring(player:GetAttribute("ActiveMenuPanel") or "")
-	local targetSize = if (active == "Character" or active == "Inventory") then 10 else 0
+	local targetSize = if (active == "Character" or active == "Inventory" or active == "Armors" or active == "RobuxShop") then 10 else 0
 	if menuBlur then
 		if blurTween then
 			blurTween:Cancel()
@@ -518,6 +518,7 @@ end
 
 local charRailBtn, charBtnLabel = createMenuRailButton(2, "CharacterRailBtn", "Personaje", "C", "Character")
 createMenuRailButton(3, "InventoryRailBtn", "Inventario", "B", "Inventory")
+createMenuRailButton(4, "ArmorRailBtn", "Armaduras", "K", "Armors")
 
 -- 3 Botones promocionales temáticos dark-fantasy colonial/dorado: TIENDA ROBUX, MISIONES (con badge rojo), CÓDIGOS
 local function createPromoRailButton(order: number, name: string, label: string, tagText: string?, borderCol: Color3, bgCol: Color3, onClick: () -> ()): (TextButton, UIStroke)
@@ -580,7 +581,7 @@ local function createPromoRailButton(order: number, name: string, label: string,
 end
 
 local robuxRailBtn, robuxStroke = createPromoRailButton(
-	4,
+	5,
 	"RobuxShopRailBtn",
 	"TIENDA R$",
 	"OFERTAS",
@@ -593,7 +594,7 @@ local robuxRailBtn, robuxStroke = createPromoRailButton(
 )
 
 local missionsRailBtn = createPromoRailButton(
-	5,
+	6,
 	"MissionsRailBtn",
 	"MISIONES",
 	nil,
@@ -638,7 +639,7 @@ player:GetAttributeChangedSignal("MissionsBadgeCount"):Connect(syncMissionsBadge
 syncMissionsBadge()
 
 createPromoRailButton(
-	6,
+	7,
 	"PromoCodesRailBtn",
 	"CÓDIGOS",
 	nil,

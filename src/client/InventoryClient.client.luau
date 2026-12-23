@@ -1765,7 +1765,7 @@ player:GetAttributeChangedSignal("ActiveMenuPanel"):Connect(syncFromAttribute)
 syncFromAttribute()
 
 UserInputService.InputBegan:Connect(function(input: InputObject)
-	if UserInputService:GetFocusedTextBox() then
+	if UserInputService:GetFocusedTextBox() or player:GetAttribute("TitleScreenActive") == true then
 		return
 	end
 	if input.KeyCode == Enum.KeyCode.B then

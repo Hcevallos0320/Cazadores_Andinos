@@ -78,6 +78,8 @@ local DEFAULT_DATA: { [string]: any } = {
 	ShieldMaxHPBonus = 0,
 	HasLanternKey = false,
 	UnlockedTundaChamber = false,
+	DefeatedSupayChaman = false,
+	DefeatedLaTunda = false,
 	DefeatedArchonBoss = false,
 	LastSavedAt = 0,
 }
