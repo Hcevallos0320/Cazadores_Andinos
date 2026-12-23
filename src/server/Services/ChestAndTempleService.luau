@@ -174,68 +174,40 @@ local function setupTempleMonumentalDoor()
 	local temples = hidden and hidden:FindFirstChild("AndeanTemplesAndRuins")
 	local mainTemple = temples and temples:FindFirstChild("MainSunTemple")
 	local doorModel = mainTemple and mainTemple:FindFirstChild("TempleMonumentalDoor")
-	if not doorModel then
-		return
-	end
+	local chamber = Workspace:FindFirstChild("SupayTempleChamber")
+	local entrySpawn = chamber and chamber:FindFirstChild("PlayerEntrySpawn") :: BasePart?
+	local exitPrompt = chamber and chamber:FindFirstChild("TempleExitPrompt", true) :: ProximityPrompt?
 
-	local leafL = doorModel:FindFirstChild("DoorLeafL") :: BasePart?
-	local leafR = doorModel:FindFirstChild("DoorLeafR") :: BasePart?
-	local anchor = doorModel:FindFirstChild("DoorPromptAnchor")
-	local prompt = anchor and anchor:FindFirstChild("TempleDoorPrompt") :: ProximityPrompt?
-	if not leafL or not leafR or not prompt then
-		return
-	end
-
-	-- Agrupar subpiezas de cada hoja para moverlas suavemente juntas
-	local leftParts: { { Part: BasePart, ClosedCF: CFrame } } = {}
-	local rightParts: { { Part: BasePart, ClosedCF: CFrame } } = {}
-	for _, ch in ipairs(doorModel:GetChildren()) do
-		if ch:IsA("BasePart") then
-			if string.sub(ch.Name, 1, 9) == "DoorLeafL" then
-				table.insert(leftParts, { Part = ch, ClosedCF = ch.CFrame })
-			elseif string.sub(ch.Name, 1, 9) == "DoorLeafR" then
-				table.insert(rightParts, { Part = ch, ClosedCF = ch.CFrame })
-			end
+	if doorModel and entrySpawn then
+		local anchor = doorModel:FindFirstChild("DoorPromptAnchor")
+		local prompt = anchor and anchor:FindFirstChild("TempleDoorPrompt") :: ProximityPrompt?
+		if prompt then
+			prompt.ActionText = "Entrar al Santuario de Supay"
+			prompt.ObjectText = "Templo Dorado (Nvl 45)"
+			prompt.Triggered:Connect(function(player: Player)
+				local ch = player.Character
+				local hrp = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if not hrp then return end
+				hrp.CFrame = entrySpawn.CFrame * CFrame.new(math.random(-2, 2), 0, 0)
+				Remotes.Get("ZoneBanner"):FireClient(player, {
+					Title = "SANTUARIO DEL TEMPLO DORADO",
+					Subtitle = "Cámara de Supay Chamán · Nivel 45",
+				})
+			end)
 		end
 	end
 
-	local isOpen = false
-	local isMoving = false
+	if exitPrompt then
+		local outsideCF = CFrame.lookAt(Vector3.new(-1024, -109, 114), Vector3.new(-1024, -109, 60))
+		exitPrompt.Triggered:Connect(function(player: Player)
+			local ch = player.Character
+			local hrp = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if not hrp then return end
+			hrp.CFrame = outsideCF
+		end)
+	end
 
-	prompt.Triggered:Connect(function()
-		if isMoving or isOpen then
-			return
-		end
-		isMoving = true
-		isOpen = true
-		prompt.Enabled = false
-
-		local ti = TweenInfo.new(1.15, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
-		for _, item in ipairs(leftParts) do
-			TweenService:Create(item.Part, ti, { CFrame = item.ClosedCF * CFrame.new(-7.6, 0, 0) }):Play()
-		end
-		for _, item in ipairs(rightParts) do
-			TweenService:Create(item.Part, ti, { CFrame = item.ClosedCF * CFrame.new(7.6, 0, 0) }):Play()
-		end
-		task.wait(1.2)
-		isMoving = false
-
-		-- Mantener abierta 5 segundos para que el jugador entre y volver a sellar la cámara
-		task.wait(5.0)
-		isMoving = true
-		for _, item in ipairs(leftParts) do
-			TweenService:Create(item.Part, ti, { CFrame = item.ClosedCF }):Play()
-		end
-		for _, item in ipairs(rightParts) do
-			TweenService:Create(item.Part, ti, { CFrame = item.ClosedCF }):Play()
-		end
-		task.wait(1.2)
-		isOpen = false
-		isMoving = false
-		prompt.Enabled = true
-	end)
-
-	print("[ChestAndTempleService] Puerta Doble Monumental del Templo de Ciudad Oculta (Arena Minijefe) enlazada.")
+	print("[ChestAndTempleService] Portal Monumental <-> Cámara Dedicada de Supay Chamán (96x96x44) enlazado.")
 end
 
 function ChestAndTempleService.GetChestSummary(): { { Id: string, Zone: string, Guardians: number } }

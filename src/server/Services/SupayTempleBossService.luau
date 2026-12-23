@@ -1,9 +1,10 @@
 --!strict
--- SupayTempleBossService.luau — Supay Chamán (Nivel 45) en la Sala Interior del Templo Dorado (Ciudad Oculta)
---   - Estado inicial "Chained": inmovilizado en el centro del círculo ritual con 4 cadenas 3D reales + grilletes + cadena pectoral.
---   - Cinemática sincronizada (~5.8s) vía SupayCutsceneEvent al cruzar BossArenaZone: ruptura explosiva de las 4 cadenas con chispas.
---   - Combate Nvl 45 con telegrafiado Amarillo (Parryable) y Rojo (Sello del Abismo AoE / Embestida Oscura imbloqueable).
---   - Botín garantizado: 2–3 Constelaciones del Abismo + Monedas + Plata + XP. Reseteo limpio con reconstrucción de cadenas.
+-- SupayTempleBossService.luau — Supay Chamán (Nivel 45) en Cámara Dedicada Monumental (Workspace.SupayTempleChamber)
+--   - Máquina de estados estricta: "Chained" | "Cutscene" | "Active" | "Dead"
+--   - Detección por Workspace:GetPartsInPart(BossArenaZone) cada 0.5s (100% pared a pared, suelo a techo).
+--   - Cinemática UNA sola vez por pelea; jugadores que entren en "Active" se unen sin cortes ni reinicios.
+--   - Reseteo a "Chained" ÚNICAMENTE si 0 jugadores vivos permanecen dentro durante 6 segundos continuos.
+--   - Pies 100% apoyados en floorY por Raycast + BoundingBox (CERO flotación).
 
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
@@ -24,77 +25,104 @@ local SupayTempleBossService = {}
 local BOSS_LEVEL = 45
 local TARGET_HEIGHT = 11.5
 local RESPAWN_COOLDOWN = 105
+local EMPTY_RESET_GRACE_SEC = 6.0
 
-type BossState = "Chained" | "Cutscene" | "Combat" | "Dead"
+export type BossState = "Chained" | "Cutscene" | "Active" | "Dead"
 
 local currentState: BossState = "Dead"
 local activeBoss: Model? = nil
 local activeRoot: BasePart? = nil
 local activeHum: Humanoid? = nil
 local activeChainsFolder: Folder? = nil
-local bossMaxHP = 1000
-local bossDamage = 120
+local bossMaxHP = 7213
+local bossDamage = 135
 local bossXP = 900
 local bossCoins = 600
-local homeCF = CFrame.new(-1024, -105.2, 168)
+local floorYExact = 200.0
 local combatParticipants: { [Player]: boolean } = {}
+local knownPlayersInArena: { [Player]: boolean } = {}
+local emptySince: number? = nil
 
-local function getMainTemple(): Model?
-	local hidden = Workspace:FindFirstChild("CiudadOcultaChimborazo")
-	local temples = hidden and hidden:FindFirstChild("AndeanTemplesAndRuins")
-	local mt = temples and temples:FindFirstChild("MainSunTemple")
-	return if mt and mt:IsA("Model") then mt else nil
+local function getChamber(): Model?
+	local c = Workspace:FindFirstChild("SupayTempleChamber")
+	return if c and c:IsA("Model") then c else nil
 end
 
-local function isPointInPart(pos: Vector3, zone: BasePart): boolean
-	local rel = zone.CFrame:PointToObjectSpace(pos)
-	local half = zone.Size * 0.5
-	return math.abs(rel.X) <= half.X and math.abs(rel.Y) <= half.Y and math.abs(rel.Z) <= half.Z
-end
-
-local function getPlayersInArena(zone: BasePart): { Player }
-	local list: { Player } = {}
+-- Detección estricta usando Workspace:GetPartsInPart(BossArenaZone) (cubre 100% de la sala, sin TouchEnded ni radio corto)
+local function getAlivePlayersInZone(zone: BasePart): { Player }
+	local op = OverlapParams.new()
+	op.FilterType = Enum.RaycastFilterType.Include
+	local charList: { Instance } = {}
 	for _, plr in ipairs(Players:GetPlayers()) do
-		local ch = plr.Character
-		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-		local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if hum and r and hum.Health > 0 and isPointInPart(r.Position, zone) then
-			table.insert(list, plr)
+		if plr.Character then
+			table.insert(charList, plr.Character)
 		end
 	end
-	return list
+	if #charList == 0 then
+		return {}
+	end
+	op.FilterDescendantsInstances = charList
+
+	local parts = Workspace:GetPartsInPart(zone, op)
+	local foundMap: { [Player]: boolean } = {}
+	local out: { Player } = {}
+	for _, p in ipairs(parts) do
+		local model = p:FindFirstAncestorOfClass("Model")
+		if model then
+			local plr = Players:GetPlayerFromCharacter(model)
+			if plr and not foundMap[plr] then
+				local hum = model:FindFirstChildOfClass("Humanoid")
+				if hum and hum.Health > 0 then
+					foundMap[plr] = true
+					table.insert(out, plr)
+				end
+			end
+		end
+	end
+	return out
 end
 
-local function setDoorBarrier(mt: Model, active: boolean)
-	local b = mt:FindFirstChild("ArenaDoorBarrier")
+local function setDoorBarrier(chamber: Model, active: boolean)
+	local b = chamber:FindFirstChild("ArenaDoorBarrier")
 	if b and b:IsA("BasePart") then
 		b.CanCollide = active
-		TweenService:Create(b, TweenInfo.new(0.45), { Transparency = if active then 0.48 else 1 }):Play()
+		TweenService:Create(b, TweenInfo.new(0.45), { Transparency = if active then 0.45 else 1 }):Play()
+	end
+	local exitPrompt = chamber:FindFirstChild("TempleExitPrompt", true)
+	if exitPrompt and exitPrompt:IsA("ProximityPrompt") then
+		exitPrompt.Enabled = not active
 	end
 end
 
-local function broadcastBossHUD(zone: BasePart, visible: boolean)
-	local ev = Remotes.Get("BossHUDUpdate")
+local function sendBossHUDToPlayer(plr: Player, visible: boolean)
 	local curHP = if activeHum then math.max(0, activeHum.Health) else 0
-	local payload = {
+	Remotes.Get("BossHUDUpdate"):FireClient(plr, {
 		Visible = visible,
 		Name = "SUPAY CHAMÁN — SEÑOR ENCADENADO",
 		Health = curHP,
 		MaxHealth = bossMaxHP,
 		Phase = if curHP < bossMaxHP * 0.5 then 2 else 1,
 		Level = BOSS_LEVEL,
-	}
-	for _, plr in ipairs(Players:GetPlayers()) do
-		local ch = plr.Character
-		local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if r and (isPointInPart(r.Position, zone) or (not visible and (r.Position - zone.Position).Magnitude < 110)) then
-			ev:FireClient(plr, payload)
+	})
+end
+
+local function broadcastBossHUD(playersInside: { Player }, visible: boolean)
+	local insideSet: { [Player]: boolean } = {}
+	for _, plr in ipairs(playersInside) do
+		insideSet[plr] = true
+		sendBossHUDToPlayer(plr, visible)
+	end
+	-- Ocultar barra a quien salió de la sala
+	for prevPlr in pairs(knownPlayersInArena) do
+		if not insideSet[prevPlr] and prevPlr.Parent then
+			sendBossHUDToPlayer(prevPlr, false)
 		end
 	end
+	knownPlayersInArena = if visible then insideSet else {}
 end
 
 -- ============================================================================
--- FASE 3: CONSTRUCCIÓN DE SUPAY CHAMÁN (NVL 45) Y 4 CADENAS 3D REALES
+-- CADENAS 3D REALES (4 EXTREMIDADES + GRILLETES + CADENA PECTORAL)
 -- ============================================================================
 local function clearChains()
 	if activeChainsFolder and activeChainsFolder.Parent then
@@ -103,16 +131,16 @@ local function clearChains()
 	activeChainsFolder = nil
 end
 
-local function build4Chains(mt: Model, boss: Model)
+local function build4Chains(chamber: Model, boss: Model)
 	clearChains()
-	local anchors = mt:FindFirstChild("SupayChainAnchors")
+	local anchors = chamber:FindFirstChild("SupayChainAnchors")
 	if not anchors then
 		return
 	end
 
 	local folder = Instance.new("Folder")
 	folder.Name = "SupayChainsFolder"
-	folder.Parent = mt
+	folder.Parent = chamber
 	activeChainsFolder = folder
 
 	local limbPairs = {
@@ -126,7 +154,6 @@ local function build4Chains(mt: Model, boss: Model)
 		local limb = boss:FindFirstChild(pair.LimbName, true) :: BasePart?
 		local anc = anchors:FindFirstChild(pair.AnchorName) :: BasePart?
 		if limb and anc then
-			-- Grillete metálico soldado a la extremidad
 			local cuff = Instance.new("Part")
 			cuff.Name = "Shackle_" .. pair.LimbName
 			cuff.Size = Vector3.new(1.15, 0.55, 1.15)
@@ -142,27 +169,25 @@ local function build4Chains(mt: Model, boss: Model)
 			wc.Part1 = cuff
 			wc.Parent = cuff
 
-			-- 10 eslabones 3D metálicos entre la extremidad y el anclaje
 			local p0 = limb.Position
 			local p1 = anc.Position
-			local segs = 10
+			local segs = 12
 			for i = 1, segs do
 				local u = (i - 0.5) / segs
 				local pos = p0:Lerp(p1, u)
 				local link = Instance.new("Part")
 				link.Name = string.format("ChainLink_%s_%d", pair.AnchorName, i)
-				link.Size = Vector3.new(0.42, 0.42, (p1 - p0).Magnitude / segs + 0.35)
+				link.Size = Vector3.new(0.45, 0.45, (p1 - p0).Magnitude / segs + 0.38)
 				link.CFrame = CFrame.lookAt(pos, p1) * CFrame.Angles(0, 0, if i % 2 == 0 then math.rad(45) else 0)
 				link.Color = Color3.fromRGB(48, 46, 54)
 				link.Material = Enum.Material.Metal
 				link.Anchored = true
 				link.CanCollide = false
 				link:SetAttribute("IsChainLink", true)
-				link:SetAttribute("IsCenterLink", i >= 3 and i <= 8)
+				link:SetAttribute("IsCenterLink", i >= 3 and i <= 10)
 				link.Parent = folder
 			end
 
-			-- Beam metálico de refuerzo visual
 			local a0 = Instance.new("Attachment")
 			a0.Parent = cuff
 			local a1 = Instance.new("Attachment")
@@ -171,15 +196,14 @@ local function build4Chains(mt: Model, boss: Model)
 			beam.Name = "ChainBeam_" .. pair.AnchorName
 			beam.Attachment0 = a0
 			beam.Attachment1 = a1
-			beam.Width0 = 0.28
-			beam.Width1 = 0.28
+			beam.Width0 = 0.30
+			beam.Width1 = 0.30
 			beam.Color = ColorSequence.new(Color3.fromRGB(68, 64, 74))
 			beam.FaceCamera = true
 			beam.Parent = folder
 		end
 	end
 
-	-- Cadena pectoral cruzada
 	local torso = boss:FindFirstChild("UpperTorso", true) :: BasePart?
 	if torso then
 		local chestChain = Instance.new("Part")
@@ -203,7 +227,6 @@ local function shatterAllChains(centerPos: Vector3)
 	local folder = activeChainsFolder
 	activeChainsFolder = nil
 
-	-- 1. Destello naranja/rojo de tensión en eslabones centrales
 	for _, d in ipairs(folder:GetChildren()) do
 		if d:IsA("BasePart") and d:GetAttribute("IsChainLink") then
 			d.Color = Color3.fromRGB(255, 118, 32)
@@ -212,7 +235,6 @@ local function shatterAllChains(centerPos: Vector3)
 	end
 	task.wait(0.32)
 
-	-- 2. Estallido físico con impulso radial + chispas + fadeout en 2.5s
 	for _, d in ipairs(folder:GetChildren()) do
 		if d:IsA("Beam") then
 			d:Destroy()
@@ -223,13 +245,12 @@ local function shatterAllChains(centerPos: Vector3)
 			end
 			d.Anchored = false
 			d.CanCollide = false
-			d.AssemblyLinearVelocity = dir.Unit * math.random(28, 48) + Vector3.new(0, math.random(12, 24), 0)
+			d.AssemblyLinearVelocity = dir.Unit * math.random(30, 52) + Vector3.new(0, math.random(12, 24), 0)
 			d.AssemblyAngularVelocity = Vector3.new(math.random(-14, 14), math.random(-14, 14), math.random(-14, 14))
-
 			if d:GetAttribute("IsCenterLink") then
 				local sparks = Instance.new("ParticleEmitter")
 				sparks.Color = ColorSequence.new(Color3.fromRGB(255, 224, 98), Color3.fromRGB(255, 78, 18))
-				sparks.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 0) })
+				sparks.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.38), NumberSequenceKeypoint.new(1, 0) })
 				sparks.Lifetime = NumberRange.new(0.35, 0.7)
 				sparks.Speed = NumberRange.new(10, 22)
 				sparks.SpreadAngle = Vector2.new(180, 180)
@@ -243,7 +264,10 @@ local function shatterAllChains(centerPos: Vector3)
 	Debris:AddItem(folder, 2.5)
 end
 
-local function spawnChainedSupay(mt: Model)
+-- ============================================================================
+-- SPAWN ENCADENADO CON PIES 100% APOYADOS EN EL SUELO (RAYCAST + BOUNDINGBOX)
+-- ============================================================================
+local function spawnChainedSupay(chamber: Model)
 	if activeBoss and activeBoss.Parent then
 		activeBoss:Destroy()
 	end
@@ -261,9 +285,16 @@ local function spawnChainedSupay(mt: Model)
 	bossXP = computed.XP
 	bossCoins = computed.Coins
 
-	local spawnMk = mt:FindFirstChild("MiniBossSpawn_TemploOculto") :: BasePart?
-	local groundPos = if spawnMk then spawnMk.Position else Vector3.new(-1024, -110.5, 168)
-	local lookTarget = Vector3.new(groundPos.X, groundPos.Y, 130.0)
+	local spawnMk = chamber:FindFirstChild("MiniBossSpawn_TemploOculto") :: BasePart?
+	local baseXZ = if spawnMk then spawnMk.Position else Vector3.new(8000, 200, 0)
+
+	-- Raycast hacia abajo para medir la altura exacta del suelo del círculo dorado (CERO offsets arbitrarios)
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Include
+	local arch = chamber:FindFirstChild("TempleArchitecture")
+	rp.FilterDescendantsInstances = if arch then { arch } else { chamber }
+	local downHit = Workspace:Raycast(Vector3.new(baseXZ.X, baseXZ.Y + 10, baseXZ.Z), Vector3.new(0, -24, 0), rp)
+	floorYExact = if downHit then downHit.Position.Y else 200.0
 
 	local boss = Instance.new("Model")
 	boss.Name = "SupayChaman_TempleBoss"
@@ -284,20 +315,31 @@ local function spawnChainedSupay(mt: Model)
 		visual:ScaleTo(TARGET_HEIGHT / rawSz.Y)
 	end
 
-	local vCF, vSz = visual:GetBoundingBox()
+	-- Orientar mirando hacia la puerta interior (Z - 40) y apoyar planta de los pies EXACTAMENTE en floorYExact
+	local vCF0, vSz = visual:GetBoundingBox()
+	local targetFacing = CFrame.lookAt(Vector3.new(baseXZ.X, vCF0.Position.Y, baseXZ.Z), Vector3.new(baseXZ.X, vCF0.Position.Y, baseXZ.Z - 40))
+	visual:PivotTo(targetFacing)
+	local vCF1, vSz1 = visual:GetBoundingBox()
+	local bottomY = vCF1.Position.Y - (vSz1.Y * 0.5)
+	local deltaY = floorYExact - bottomY
+	visual:PivotTo(visual:GetPivot() + Vector3.new(0, deltaY, 0))
+
+	local finalCF, finalSz = visual:GetBoundingBox()
+	local finalBottomY = finalCF.Position.Y - (finalSz.Y * 0.5)
+
+	-- Calibrar HumanoidRootPart a la altura exacta del cuerpo + HipHeight = 0 para que al soltarse (Anchored=false) sus pies queden EXACTAMENTE en el piso (gap 0.00)
+	local rootHeight = math.max(4.0, (finalCF.Position.Y - floorYExact) * 2.0)
 	local root = Instance.new("Part")
 	root.Name = "HumanoidRootPart"
-	root.Size = Vector3.new(3.2, 4.0, 2.4)
+	root.Size = Vector3.new(3.2, rootHeight, 2.4)
 	root.Transparency = 1
 	root.Anchored = true
 	root.CanCollide = true
-	homeCF = CFrame.lookAt(Vector3.new(groundPos.X, groundPos.Y + vSz.Y * 0.5, groundPos.Z), Vector3.new(lookTarget.X, groundPos.Y + vSz.Y * 0.5, lookTarget.Z))
-	root.CFrame = homeCF
+	local rootY = floorYExact + (rootHeight * 0.5)
+	root.CFrame = CFrame.lookAt(Vector3.new(baseXZ.X, rootY, baseXZ.Z), Vector3.new(baseXZ.X, rootY, baseXZ.Z - 40))
 	root.Parent = boss
 
-	-- Alinear malla y soldar todas las piezas al HumanoidRootPart + pintar ojos/runas emisivos
-	local offsetY = homeCF.Position.Y - vCF.Position.Y
-	visual:PivotTo(CFrame.lookAt(Vector3.new(groundPos.X, vCF.Position.Y + offsetY, groundPos.Z), Vector3.new(lookTarget.X, vCF.Position.Y + offsetY, lookTarget.Z)))
+	local calibratedHipHeight = 0.0
 
 	for _, d in ipairs(visual:GetDescendants()) do
 		if d:IsA("BasePart") then
@@ -319,14 +361,15 @@ local function spawnChainedSupay(mt: Model)
 	end
 
 	local hum = Instance.new("Humanoid")
+	hum.RigType = Enum.HumanoidRigType.R15
+	hum.AutomaticScalingEnabled = false
 	hum.MaxHealth = bossMaxHP
 	hum.Health = bossMaxHP
 	hum.WalkSpeed = computed.Profile.WalkSpeed
-	hum.HipHeight = vSz.Y * 0.5 - root.Size.Y * 0.5
+	hum.HipHeight = calibratedHipHeight
 	hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 	hum.Parent = boss
 
-	-- Inmunidad mientras esté en "Chained" o "Cutscene"
 	hum.HealthChanged:Connect(function(newHP: number)
 		if (currentState == "Chained" or currentState == "Cutscene") and newHP < bossMaxHP then
 			hum.Health = bossMaxHP
@@ -334,31 +377,37 @@ local function spawnChainedSupay(mt: Model)
 	end)
 
 	boss.PrimaryPart = root
-	boss.Parent = mt
+	boss.Parent = chamber
 
 	activeBoss = boss
 	activeRoot = root
 	activeHum = hum
 	currentState = "Chained"
+	emptySince = nil
 	table.clear(combatParticipants)
-	setDoorBarrier(mt, false)
+	setDoorBarrier(chamber, false)
 
-	build4Chains(mt, boss)
-	print(string.format("[SupayTempleBossService] Supay Chamán (Nvl %d | %d HP) encadenado en el centro del Templo Dorado.", BOSS_LEVEL, bossMaxHP))
+	build4Chains(chamber, boss)
+	print(string.format(
+		"[SupayTempleBossService] Supay Chamán Nvl %d (%d HP) encadenado | floorY=%.2f | bottomY=%.2f (gap=%.3f) | HipHeight=%.2f",
+		BOSS_LEVEL, bossMaxHP, floorYExact, finalBottomY, math.abs(finalBottomY - floorYExact), calibratedHipHeight
+	))
 end
 
 -- ============================================================================
--- FASE 4: CINEMÁTICA DE RUPTURA DE CADENAS (5.8s)
+-- CINEMÁTICA DE RUPTURA (SE EJECUTA UNA SOLA VEZ DESDE "Chained")
 -- ============================================================================
-local function runChainBreakCutscene(mt: Model, zone: BasePart)
+local function runChainBreakCutscene(chamber: Model, zone: BasePart)
+	-- Guardia atómica: SOLO desde "Chained"
 	if currentState ~= "Chained" or not activeBoss or not activeRoot or not activeHum then
 		return
 	end
 	currentState = "Cutscene"
 	activeBoss:SetAttribute("BossState", "Cutscene")
-	setDoorBarrier(mt, true)
+	emptySince = nil
+	setDoorBarrier(chamber, true)
 
-	local playersInside = getPlayersInArena(zone)
+	local playersInside = getAlivePlayersInZone(zone)
 	local frozenWalkSpeeds: { [Humanoid]: number } = {}
 	local tempFields: { ForceField } = {}
 
@@ -377,13 +426,12 @@ local function runChainBreakCutscene(mt: Model, zone: BasePart)
 		Remotes.Get("SupayCutsceneEvent"):FireClient(plr, {
 			Action = "Start",
 			BossPos = activeRoot.Position,
-			LookPos = Vector3.new(activeRoot.Position.X, activeRoot.Position.Y, 130.0),
+			LookPos = Vector3.new(activeRoot.Position.X, activeRoot.Position.Y, activeRoot.Position.Z - 40),
 			Level = BOSS_LEVEL,
 			MaxHP = bossMaxHP,
 		})
 	end
 
-	-- 0.0s - 1.5s: Tensión + ojos se encienden intensamente
 	task.wait(1.5)
 	if activeBoss then
 		for _, d in ipairs(activeBoss:GetDescendants()) do
@@ -393,34 +441,31 @@ local function runChainBreakCutscene(mt: Model, zone: BasePart)
 		end
 	end
 
-	-- 1.5s - 3.4s: Ruptura explosiva de las 4 cadenas
 	if activeRoot then
 		shatterAllChains(activeRoot.Position)
 	end
 	task.wait(1.6)
 
-	-- 3.4s - 5.5s: Onda expansiva en el suelo + Barra de Jefe arriba
 	if activeRoot then
 		local ring = Instance.new("Part")
 		ring.Shape = Enum.PartType.Cylinder
 		ring.Size = Vector3.new(0.4, 4, 4)
-		ring.CFrame = CFrame.new(activeRoot.Position.X, -110.7, activeRoot.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
+		ring.CFrame = CFrame.new(activeRoot.Position.X, floorYExact + 0.25, activeRoot.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
 		ring.Anchored = true
 		ring.CanCollide = false
 		ring.Material = Enum.Material.Neon
 		ring.Color = Color3.fromRGB(255, 168, 42)
 		ring.Transparency = 0.25
-		ring.Parent = mt
+		ring.Parent = chamber
 		TweenService:Create(ring, TweenInfo.new(0.85, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = Vector3.new(0.2, 42, 42),
+			Size = Vector3.new(0.2, 48, 48),
 			Transparency = 1,
 		}):Play()
 		Debris:AddItem(ring, 0.95)
 	end
-	broadcastBossHUD(zone, true)
+	broadcastBossHUD(getAlivePlayersInZone(zone), true)
 	task.wait(2.2)
 
-	-- 5.5s - 5.8s: Liberar jugadores y arrancar el combate real
 	for hum, origWS in pairs(frozenWalkSpeeds) do
 		if hum and hum.Parent then
 			hum.WalkSpeed = origWS
@@ -434,13 +479,13 @@ local function runChainBreakCutscene(mt: Model, zone: BasePart)
 
 	if activeRoot and activeBoss then
 		activeRoot.Anchored = false
-		activeBoss:SetAttribute("BossState", "Combat")
-		currentState = "Combat"
+		activeBoss:SetAttribute("BossState", "Active")
+		currentState = "Active"
 	end
 end
 
 -- ============================================================================
--- FASE 5: COMBATE DE SUPAY CHAMÁN (NVL 45), BOTÍN Y RESETEO LIMPIO
+-- COMBATE NIVEL 45, BOTÍN Y RESETEO ÚNICAMENTE TRAS 6s VACÍO
 -- ============================================================================
 local function telegraphFlash(root: BasePart, isRed: boolean)
 	local orb = Instance.new("Part")
@@ -461,10 +506,9 @@ local function grantSupayLoot(zone: BasePart)
 	for plr in pairs(combatParticipants) do
 		if plr.Parent then winners[plr] = true end
 	end
-	for _, plr in ipairs(getPlayersInArena(zone)) do
+	for _, plr in ipairs(getAlivePlayersInZone(zone)) do
 		winners[plr] = true
 	end
-
 	for plr in pairs(winners) do
 		local constDrop = math.random(2, 3)
 		local silverDrop = math.random(8, 12)
@@ -483,61 +527,66 @@ local function grantSupayLoot(zone: BasePart)
 end
 
 local function runArenaLoop()
-	local mt = getMainTemple()
-	if not mt then
+	local chamber = getChamber()
+	if not chamber then
 		return
 	end
-	local zone = mt:FindFirstChild("BossArenaZone") :: BasePart?
+	local zone = chamber:FindFirstChild("BossArenaZone") :: BasePart?
 	if not zone then
 		return
 	end
 
-	spawnChainedSupay(mt)
+	spawnChainedSupay(chamber)
 
 	local nextAttackTime = 0
 	local attackCycle = 0
 
 	while true do
-		task.wait(0.25)
+		task.wait(0.5)
+		local inside = getAlivePlayersInZone(zone)
+
 		if currentState == "Chained" then
-			local inside = getPlayersInArena(zone)
 			if #inside > 0 then
-				runChainBreakCutscene(mt, zone)
+				runChainBreakCutscene(chamber, zone)
 				nextAttackTime = os.clock() + 1.0
 			end
-		elseif currentState == "Combat" then
+		elseif currentState == "Active" then
 			if not activeBoss or not activeRoot or not activeHum or activeHum.Health <= 0 then
-				-- Jefe derrotado!
 				currentState = "Dead"
-				broadcastBossHUD(zone, false)
-				setDoorBarrier(mt, false)
+				broadcastBossHUD({}, false)
+				setDoorBarrier(chamber, false)
 				grantSupayLoot(zone)
 				if activeBoss and activeBoss.Parent then
 					Debris:AddItem(activeBoss, 2.0)
 				end
 				task.delay(RESPAWN_COOLDOWN, function()
-					local m = getMainTemple()
-					if m then
-						spawnChainedSupay(m)
+					local c = getChamber()
+					if c then
+						spawnChainedSupay(c)
 					end
 				end)
 				continue
 			end
 
-			local inside = getPlayersInArena(zone)
 			if #inside == 0 then
-				-- Sala vacía: reseteo limpio + reconstruir 4 cadenas!
-				broadcastBossHUD(zone, false)
-				spawnChainedSupay(mt)
+				-- Temporizador de gracia estricto: 6 segundos continuos con 0 jugadores vivos antes de resetear
+				if not emptySince then
+					emptySince = os.clock()
+				elseif (os.clock() - emptySince) >= EMPTY_RESET_GRACE_SEC then
+					broadcastBossHUD({}, false)
+					spawnChainedSupay(chamber)
+				end
 				continue
+			else
+				emptySince = nil
 			end
 
+			-- Sincronizar barra de vida actual a todos los jugadores dentro (incluyendo nuevos que entren a mitad de pelea)
 			for _, plr in ipairs(inside) do
 				combatParticipants[plr] = true
 			end
-			broadcastBossHUD(zone, true)
+			broadcastBossHUD(inside, true)
 
-			-- Buscar objetivo más cercano dentro de la arena
 			local targetPlr: Player? = nil
 			local targetRoot: BasePart? = nil
 			local bestDist = 999
@@ -558,22 +607,20 @@ local function runArenaLoop()
 				local now = os.clock()
 				if now >= nextAttackTime then
 					attackCycle = (attackCycle % 3) + 1
-					if attackCycle == 1 and bestDist <= 13 then
-						-- Ataque 1: Golpe de báculo-garra (Amarillo, 0.55s windup -> Parryable)
+					if attackCycle == 1 and bestDist <= 14 then
 						nextAttackTime = now + 2.3
 						telegraphFlash(activeRoot, false)
 						task.delay(0.55, function()
-							if currentState ~= "Combat" or not activeRoot or not targetPlr or not targetPlr.Parent then return end
+							if currentState ~= "Active" or not activeRoot or not targetPlr or not targetPlr.Parent then return end
 							local tr = targetPlr.Character and targetPlr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-							if tr and (tr.Position - activeRoot.Position).Magnitude <= 14.5 then
+							if tr and (tr.Position - activeRoot.Position).Magnitude <= 15.0 then
 								CombatService.ApplyEnemyHitToPlayer(targetPlr, bossDamage, activeBoss, false)
 							end
 						end)
 					elseif attackCycle == 2 then
-						-- Ataque 2: Sello del Abismo (Rojo + círculo rúnico 0.9s -> AoE imbloqueable, exige Dash)
 						nextAttackTime = now + 3.2
 						telegraphFlash(activeRoot, true)
-						local aimPos = Vector3.new(targetRoot.Position.X, -110.8, targetRoot.Position.Z)
+						local aimPos = Vector3.new(targetRoot.Position.X, floorYExact + 0.18, targetRoot.Position.Z)
 						local rune = Instance.new("Part")
 						rune.Shape = Enum.PartType.Cylinder
 						rune.Size = Vector3.new(0.25, 16, 16)
@@ -583,14 +630,14 @@ local function runArenaLoop()
 						rune.Material = Enum.Material.Neon
 						rune.Color = Color3.fromRGB(235, 32, 42)
 						rune.Transparency = 0.55
-						rune.Parent = mt
+						rune.Parent = chamber
 						task.delay(0.90, function()
 							if rune.Parent then
 								TweenService:Create(rune, TweenInfo.new(0.25), { Transparency = 1, Size = Vector3.new(0.25, 20, 20) }):Play()
 								Debris:AddItem(rune, 0.3)
 							end
-							if currentState ~= "Combat" then return end
-							for _, plr in ipairs(getPlayersInArena(zone)) do
+							if currentState ~= "Active" then return end
+							for _, plr in ipairs(getAlivePlayersInZone(zone)) do
 								local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 								if r and (Vector3.new(r.Position.X, aimPos.Y, r.Position.Z) - aimPos).Magnitude <= 9.0 then
 									CombatService.ApplyEnemyHitToPlayer(plr, math.floor(bossDamage * 1.3), activeBoss, true)
@@ -598,21 +645,20 @@ local function runArenaLoop()
 							end
 						end)
 					else
-						-- Ataque 3: Embestida Oscura (Rojo, 0.65s windup -> impulso hacia el jugador)
 						nextAttackTime = now + 2.8
 						telegraphFlash(activeRoot, true)
 						local dashDir = (targetRoot.Position - activeRoot.Position)
 						dashDir = Vector3.new(dashDir.X, 0, dashDir.Z)
 						task.delay(0.65, function()
-							if currentState ~= "Combat" or not activeRoot then return end
+							if currentState ~= "Active" or not activeRoot then return end
 							if dashDir.Magnitude > 0.5 then
 								activeRoot.AssemblyLinearVelocity = dashDir.Unit * 62
 							end
 							task.delay(0.22, function()
-								if currentState ~= "Combat" or not activeRoot then return end
-								for _, plr in ipairs(getPlayersInArena(zone)) do
+								if currentState ~= "Active" or not activeRoot then return end
+								for _, plr in ipairs(getAlivePlayersInZone(zone)) do
 									local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-									if r and (r.Position - activeRoot.Position).Magnitude <= 12.0 then
+									if r and (r.Position - activeRoot.Position).Magnitude <= 12.5 then
 										CombatService.ApplyEnemyHitToPlayer(plr, math.floor(bossDamage * 1.15), activeBoss, true)
 									end
 								end
@@ -623,23 +669,6 @@ local function runArenaLoop()
 			end
 		end
 	end
-end
-
-function SupayTempleBossService.GetStatus(): { State: string, Level: number, MaxHP: number, ChainLinks: number }
-	local links = 0
-	if activeChainsFolder then
-		for _, c in ipairs(activeChainsFolder:GetChildren()) do
-			if c:IsA("BasePart") and c:GetAttribute("IsChainLink") then
-				links += 1
-			end
-		end
-	end
-	return {
-		State = currentState,
-		Level = BOSS_LEVEL,
-		MaxHP = bossMaxHP,
-		ChainLinks = links,
-	}
 end
 
 function SupayTempleBossService.Init()

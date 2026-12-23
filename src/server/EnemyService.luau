@@ -35,6 +35,17 @@ local function applyEnemyCollisionGroup(model: Instance)
 	end
 end
 
+local function isInsideTempleExclusion(pos: Vector3): boolean
+	-- Excluir toda la cámara dedicada de Supay (X ~ 8000) y el volumen del Templo Dorado exterior (Z >= 108)
+	if math.abs(pos.X - 8000) < 90 and math.abs(pos.Z) < 90 then
+		return true
+	end
+	if pos.X >= -1076 and pos.X <= -972 and pos.Z >= 108 and pos.Z <= 216 and pos.Y < -60 then
+		return true
+	end
+	return false
+end
+
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
@@ -1109,10 +1120,24 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 				continue
 			end
 
+			-- Exclusión estricta del Templo Dorado y la cámara de Supay Chamán (ningún mob normal puede entrar)
+			if isInsideTempleExclusion(root.Position) then
+				root.AssemblyLinearVelocity = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
+				demon:PivotTo(CFrame.new(homePos + Vector3.new(0, 3.0, 0)))
+				humanoid:MoveTo(homePos)
+				isReturningHome = true
+				combatEntered = false
+				nextSummonTime = math.huge
+				task.wait(0.25)
+				continue
+			end
+
 			-- Leashing estricto (<= 65 studs), zonas seguras y exclusión de cámaras de jefes
 			local distHome = (root.Position - homePos).Magnitude
 			local outOfBounds = distHome > effectiveLeash
 				or isInsideBossChamber(root.Position)
+				or isInsideTempleExclusion(root.Position)
 				or (zoneName == "Plaza" and (root.Position.Z > (maxCombatZ - 2.0) or Config.IsInSafeZone(root.Position)))
 
 			if outOfBounds then
@@ -1636,7 +1661,7 @@ function EnemyService.SpawnCatacombsDemons()
 	local countAya, countBella, skippedWall = 0, 0, 0
 	local spawnIdx = 0
 	for _, marker in ipairs(spawnsFolder:GetChildren()) do
-		if marker:IsA("BasePart") then
+		if marker:IsA("BasePart") and not isInsideTempleExclusion(marker.Position) then
 			local pos = marker.Position
 			if isInsideBossChamber(pos) then
 				continue
@@ -1715,7 +1740,7 @@ function EnemyService.SpawnCityDemons()
 	local orderedCycle: { CombatBalanceConfig.EnemyProfileKey } = { "ElChuzalongo", "AyaHuma", "BellaAurora" }
 	local idx = 0
 	for _, marker in ipairs(spawnsFolder:GetChildren()) do
-		if marker:IsA("BasePart") then
+		if marker:IsA("BasePart") and not isInsideTempleExclusion(marker.Position) then
 			idx += 1
 			local pos = marker.Position
 			local profileKey = orderedCycle[((idx - 1) % #orderedCycle) + 1]
@@ -1768,7 +1793,7 @@ function EnemyService.SpawnHiddenCityDemons()
 	local counts = { LaDamaTapada = 0, ElChuzalongo = 0, BellaAurora = 0, AyaHuma = 0 }
 	local idx = 0
 	for _, marker in ipairs(spawnsFolder:GetChildren()) do
-		if marker:IsA("BasePart") then
+		if marker:IsA("BasePart") and not isInsideTempleExclusion(marker.Position) then
 			idx += 1
 			local pos = marker.Position
 			local profileKey = initialCycle[((idx - 1) % #initialCycle) + 1]
