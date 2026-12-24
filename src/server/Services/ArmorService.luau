@@ -839,10 +839,18 @@ function ArmorService.Init()
 				st.Equipped = def.Id
 				applyArmorAttributes(player, def.Id)
 				syncToClient(player)
+				local apiFolder = ServerStorage:FindFirstChild("PlayerDataAPI")
+				local syncUiFn = apiFolder and apiFolder:FindFirstChild("SyncUI")
+				if syncUiFn and syncUiFn:IsA("BindableFunction") then
+					pcall(function()
+						syncUiFn:Invoke(player)
+					end)
+				end
 				triggerAsyncSave(player)
 				Remotes.Get("VendorNotify"):FireClient(player, {
-					Text = string.format("¡Compra completada! %s equipada.", def.Name),
+					Text = string.format("¡Compra completada! %s equipada y guardada en tu inventario.", def.Name),
 					Success = true,
+					Golden = true,
 				})
 				break
 			end

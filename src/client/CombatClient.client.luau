@@ -223,6 +223,117 @@ local function performDodgeDash(char: Model)
 	Debris:AddItem(wind, 0.55)
 end
 
+local function ensureEquippedSword(char: Model): Tool?
+	local tool = char:FindFirstChild(Config.Sword.ToolName)
+	if tool and tool:IsA("Tool") then
+		return tool
+	end
+	local bp = player:FindFirstChildOfClass("Backpack")
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local bpTool = bp and bp:FindFirstChild(Config.Sword.ToolName)
+	if bpTool and bpTool:IsA("Tool") and hum and hum.Health > 0 then
+		hum:EquipTool(bpTool)
+		return bpTool
+	end
+	return nil
+end
+
+local function executeBasicAttack(char: Model)
+	if isBlocking then
+		return
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then
+		return
+	end
+	local tool = ensureEquippedSword(char)
+	if not tool then
+		return
+	end
+
+	local wDef = getEquippedWeaponDef(char)
+	local effW = CombatBalanceConfig.ComputeEffectiveWeaponStats(
+		wDef,
+		tonumber(player:GetAttribute("EquippedWeaponTier")) or 1,
+		tonumber(player:GetAttribute("EquippedWeaponSub")) or 0
+	)
+	local isCelestial = (player:GetAttribute("CelestialActive") == true)
+	local effectiveSpeed = effW.AttackSpeed
+	if isCelestial and player:GetAttribute("CelestialType") == "ApocalypticStar" then
+		effectiveSpeed *= 1.25
+	end
+
+	local now = os.clock()
+	local baseCd = math.max(0.18, 0.36 / effectiveSpeed)
+	local cooldown = if comboStep >= 4 then (baseCd * 1.15) else baseCd
+	if now - lastAttackTime < cooldown then
+		return
+	end
+
+	if (now - lastAttackTime) <= COMBO_WINDOW and comboStep < 4 then
+		comboStep += 1
+	else
+		comboStep = 1
+	end
+	lastAttackTime = now
+
+	local trailDur = math.clamp(0.30 / effectiveSpeed, 0.20, 0.44)
+	pulseToolTrail(tool, trailDur, isCelestial)
+
+	local colA = if isCelestial then Color3.fromRGB(255, 228, 95) else wDef.Trail.ColorA
+	local colB = if isCelestial then Color3.fromRGB(130, 228, 255) else wDef.Trail.ColorB
+	ProceduralWeaponAnimator.PlayComboAttack(char, wDef.WeaponClass, comboStep, effectiveSpeed, colA, colB, true)
+
+	attackRemote:FireServer(comboStep)
+	local pitch = if wDef.WeaponClass == "Rapier" then 1.22
+		elseif wDef.WeaponClass == "Heavy" then 0.74
+		elseif wDef.WeaponClass == "Spear" then 1.08
+		else 0.96
+	if comboStep == 4 then
+		pitch *= 0.88
+	end
+	SoundController.PlaySFX("SwordSwing", pitch)
+end
+
+local function setBlockingState(char: Model, active: boolean)
+	if active then
+		local tool = ensureEquippedSword(char)
+		if not tool or isBlocking then
+			return
+		end
+		isBlocking = true
+		disableToolTrails(tool)
+		ProceduralWeaponAnimator.SetBlocking(char, true)
+		combatStateRemote:FireServer({ Action = "BlockStart" })
+	else
+		if isBlocking then
+			isBlocking = false
+			ProceduralWeaponAnimator.SetBlocking(char, false)
+			combatStateRemote:FireServer({ Action = "BlockEnd" })
+		end
+	end
+end
+
+-- Bus cliente para controles táctiles (MobileCombatControls) usando exactamente la misma lógica
+local combatBus = Instance.new("BindableEvent")
+combatBus.Name = "ClientCombatBus"
+combatBus.Parent = player
+combatBus.Event:Connect(function(action: string)
+	local char = player.Character
+	if not char then
+		return
+	end
+	if action == "Attack" then
+		executeBasicAttack(char)
+	elseif action == "BlockStart" then
+		setBlockingState(char, true)
+	elseif action == "BlockEnd" then
+		setBlockingState(char, false)
+	elseif action == "Dodge" then
+		performDodgeDash(char)
+	end
+end)
+
 CombatController.SetDodgeHandler(function()
 	if player.Character then
 		performDodgeDash(player.Character)
@@ -356,65 +467,13 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 
 	-- F o Clic Derecho: Bloqueo / Parry
 	if input.KeyCode == Enum.KeyCode.F or input.UserInputType == Enum.UserInputType.MouseButton2 then
-		if not isBlocking then
-			isBlocking = true
-			disableToolTrails(tool)
-			ProceduralWeaponAnimator.SetBlocking(char, true)
-			combatStateRemote:FireServer({ Action = "BlockStart" })
-		end
+		setBlockingState(char, true)
 		return
 	end
 
 	-- Clic Izquierdo: Combo R15 de 4 golpes bien marcados + Trail instantáneo en cliente + SlashVFX 3D
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		if isBlocking then
-			return
-		end
-		local wDef = getEquippedWeaponDef(char)
-		local effW = CombatBalanceConfig.ComputeEffectiveWeaponStats(
-			wDef,
-			tonumber(player:GetAttribute("EquippedWeaponTier")) or 1,
-			tonumber(player:GetAttribute("EquippedWeaponSub")) or 0
-		)
-		local isCelestial = (player:GetAttribute("CelestialActive") == true)
-		local effectiveSpeed = effW.AttackSpeed
-		if isCelestial and player:GetAttribute("CelestialType") == "ApocalypticStar" then
-			effectiveSpeed *= 1.25
-		end
-
-		local now = os.clock()
-		local baseCd = math.max(0.18, 0.36 / effectiveSpeed)
-		local cooldown = if comboStep >= 4 then (baseCd * 1.15) else baseCd
-		if now - lastAttackTime < cooldown then
-			return
-		end
-
-		if (now - lastAttackTime) <= COMBO_WINDOW and comboStep < 4 then
-			comboStep += 1
-		else
-			comboStep = 1
-		end
-		lastAttackTime = now
-
-		-- 1. Estela (Trail) encendida al instante en cliente (0 ms lag)
-		local trailDur = math.clamp(0.30 / effectiveSpeed, 0.20, 0.44)
-		pulseToolTrail(tool, trailDur, isCelestial)
-
-		-- 2. Animación R15 con TweenService + Arco de Corte 3D (SlashVFX)
-		local colA = if isCelestial then Color3.fromRGB(255, 228, 95) else wDef.Trail.ColorA
-		local colB = if isCelestial then Color3.fromRGB(130, 228, 255) else wDef.Trail.ColorB
-		ProceduralWeaponAnimator.PlayComboAttack(char, wDef.WeaponClass, comboStep, effectiveSpeed, colA, colB, true)
-
-		-- 3. Enviar ataque al servidor + sonido de corte
-		attackRemote:FireServer(comboStep)
-		local pitch = if wDef.WeaponClass == "Rapier" then 1.22
-			elseif wDef.WeaponClass == "Heavy" then 0.74
-			elseif wDef.WeaponClass == "Spear" then 1.08
-			else 0.96
-		if comboStep == 4 then
-			pitch *= 0.88
-		end
-		SoundController.PlaySFX("SwordSwing", pitch)
+		executeBasicAttack(char)
 	end
 end)
 
@@ -429,12 +488,8 @@ UserInputService.InputEnded:Connect(function(input: InputObject)
 	end
 
 	if input.KeyCode == Enum.KeyCode.F or input.UserInputType == Enum.UserInputType.MouseButton2 then
-		if isBlocking then
-			isBlocking = false
-			if player.Character then
-				ProceduralWeaponAnimator.SetBlocking(player.Character, false)
-			end
-			combatStateRemote:FireServer({ Action = "BlockEnd" })
+		if player.Character then
+			setBlockingState(player.Character, false)
 		end
 	end
 end)

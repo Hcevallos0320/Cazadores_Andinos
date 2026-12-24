@@ -98,6 +98,9 @@
       "DataStoreManager": {
         "$path": "src/server_root/DataStoreManager.server.luau"
       },
+      "AdminDevCommands": {
+        "$path": "src/server_root/AdminDevCommands.server.luau"
+      },
       "Server": {
         "$path": "src/server"
       }

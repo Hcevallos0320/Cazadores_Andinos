@@ -891,12 +891,14 @@ local function registerVendorModel(model: Model)
 		local info = VENDOR_TITLES[vendorType]
 		local prompt = Instance.new("ProximityPrompt")
 		prompt.Name = "VendorPrompt"
-		prompt.ActionText = info.Prompt
+		prompt.ActionText = "Hablar / Abrir Tienda"
 		prompt.ObjectText = info.Title
 		prompt.KeyboardKeyCode = Enum.KeyCode.E
 		prompt.HoldDuration = 0
-		prompt.MaxActivationDistance = 12
+		prompt.MaxActivationDistance = 11
 		prompt.RequiresLineOfSight = false
+		prompt.ClickablePrompt = true
+		prompt.Enabled = true
 		prompt.Parent = anchorPart
 
 		prompt.Triggered:Connect(function(player: Player)
@@ -964,28 +966,31 @@ function VendorService.Init()
 		end
 	end
 
+	-- 3. Conexión explícita de los 3 vendedores de la Plaza Grande (Workspace.CentroHistorico.GrandRoundPlaza.PlazaVendors)
+	local centro = Workspace:FindFirstChild("CentroHistorico")
+	local grandPlaza = centro and centro:FindFirstChild("GrandRoundPlaza")
+	local grandVendors = grandPlaza and grandPlaza:FindFirstChild("PlazaVendors")
+	if grandVendors then
+		for _, child in ipairs(grandVendors:GetChildren()) do
+			tryRegister(child)
+			if child:IsA("Model") then
+				local vType = tostring(child:GetAttribute("VendorType") or "Desconocido")
+				local vInfo = VENDOR_TITLES[vType]
+				print(string.format(
+					"[VendorService][PlazaGrande] Conectado NPC '%s' -> Menú: %s (VendorType=%s, E, MaxDist=10, LOS=false)",
+					child.Name,
+					if vInfo then vInfo.Title else vType,
+					vType
+				))
+			end
+		end
+	end
+
 	Remotes.Get("VendorPurchase").OnServerEvent:Connect(function(player: Player, itemId: unknown)
 		handlePurchase(player, itemId)
 	end)
 
-	-- Desbloqueo automático al completar compra de Gamepass ROBUX (San Miguel / Virgen Apocalíptica)
-	MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player: Player, passId: number, wasPurchased: boolean)
-		if not wasPurchased or passId <= 0 then
-			return
-		end
-		for _, wDef in pairs(WeaponConfig.WEAPONS) do
-			if wDef.IsRobux and wDef.GamepassId == passId then
-				PlayerDataService.GrantWeapon(player, wDef.Id, true)
-				CombatService.ApplyEquippedLoadout(player)
-				task.spawn(PlayerDataService.ForceSave, player)
-				Remotes.Get("VendorNotify"):FireClient(player, {
-					Text = "¡Arma Celestial desbloqueada y equipada: " .. wDef.DisplayName .. "!",
-					Success = true,
-				})
-				break
-			end
-		end
-	end)
+	-- (Las compras de GamePass de Armas Robux ahora las gestiona exclusivamente MonetizationService para evitar doble notificación)
 
 	-- Equipar armas/armaduras guardadas desde el panel de Inventario [I]
 	Remotes.Get("EquipItem").OnServerEvent:Connect(function(player: Player, payload: unknown)

@@ -15,6 +15,12 @@ Thumbs.db
 
 # Videos renderizados y caches pesados de trailer (>100 MB en GitHub)
 teaser_final_quito_9x16.mp4
+CazadoresAndinos_Lanzamiento_30s_9x16.mp4
+Promo Cazadores/*.mp4
+Promo Cazadores/*.mp3
+Promo Cazadores/_tmp_promo/
+build_check.rbxlx
+tools/trailer/launch_30s/
 tools/trailer/previews/
 tools/trailer/overlays/
 tools/trailer/frames/

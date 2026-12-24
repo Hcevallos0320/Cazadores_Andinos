@@ -69,21 +69,20 @@ local STORY_QUESTS: { [string]: StoryQuestDef } = {
 		TargetLabel = "Aya Humas",
 		GoalCount = 6,
 		XPReward = 60,
-		CoinReward = 120,
+		CoinReward = 5,
 		OfferPages = {
-			"Bienvenido a Quito, Cazador. Antes de cruzar las puertas de mi Basílica, debes aprender a sobrevivir en la Plaza.",
-			"Usa [Clic Izq] para encadenar tu combo de espada. Mantén [F] o [Clic Der] para bloquear golpes enemigos.",
-			"Cuando el enemigo brille con un destello AMARILLO, presiona [F] justo a tiempo para ejecutar un PARRY y aturdirlo.",
-			"Si ves un destello ROJO intenso, es imbloqueable: usa [Shift] para esquivar con Dash antes del impacto.",
+			"Bienvenido a Quito, Cazador. Soy Cantuña, el maestro que levantó el Atrio de la Iglesia de San Francisco.",
+			"__CONTROLS_COMBAT__",
+			"__CONTROLS_MENUS__",
 			"Demuestra tu temple ahora: derrota 6 Aya Humas en la Plaza Principal y vuelve a hablar conmigo.",
 		},
 		ReminderPages = {
-			"Recuerda: [Clic Izq] combo, [F / Clic Der] Parry al destello amarillo, [Shift] Dash ante destellos rojos.",
+			"__CONTROLS_COMBAT__",
 			"Derrota 6 Aya Humas en la Plaza Principal y regresa conmigo.",
 		},
 		CompletePages = {
 			"¡Bien luchado, Cazador! Tu pulso es firme y ya dominas el ritmo del acero.",
-			"Toma estas monedas y experiencia. Ahora que probaste tu filo afuera, tengo una prueba dentro del templo.",
+			"Toma estas monedas y experiencia. Ahora que probaste tu filo afuera, tengo encargos clave para guiarte en Quito.",
 		},
 	},
 	PurifyNave = {
@@ -95,15 +94,15 @@ local STORY_QUESTS: { [string]: StoryQuestDef } = {
 		TargetLabel = "Espíritus en Basílica",
 		GoalCount = 5,
 		XPReward = 120,
-		CoinReward = 280,
+		CoinReward = 8,
 		OfferPages = {
 			"Las sombras han profanado los pasillos y balcones de la Basílica. Allí dentro moran espíritus mucho más fuertes.",
-			"Antes de confiarte el secreto que ocultan las Catacumbas, debo saber que resistes la oscuridad del templo.",
+			"Antes de confiarte el paradero de mi piedra de San Francisco en las Catacumbas, debo saber que resistes la oscuridad.",
 			"Entra a la Basílica y derrota 5 espíritus (Aya Huma o Bella Aurora). Ten cuidado con los esqueletos de Aurora.",
 		},
 		ReminderPages = {
-			"Aún resuenan demasiados lamentos dentro del templo, Cazador.",
-			"Entra a la Basílica y derrota 5 espíritus entre sus pisos y habitaciones.",
+			"Aún resuenan demasiados lamentos dentro de la Basílica, Cazador.",
+			"Entra y derrota 5 espíritus entre sus pisos y habitaciones.",
 		},
 		CompletePages = {
 			"Has limpiado la nave con coraje, Cazador. Ahora sé que puedo confiarte mi mayor secreto.",
@@ -113,26 +112,26 @@ local STORY_QUESTS: { [string]: StoryQuestDef } = {
 	MissingStone = {
 		Id = "MissingStone",
 		Order = 3,
-		Title = "La Piedra que Faltó",
-		ShortTitle = "La Piedra que Faltó",
-		ObjectiveText = "Encuentra la Piedra Sagrada en las Catacumbas",
-		TargetLabel = "Piedra Sagrada",
+		Title = "La Piedra de San Francisco",
+		ShortTitle = "Piedra de San Francisco",
+		ObjectiveText = "Recupera la Piedra del Atrio de San Francisco en las Catacumbas",
+		TargetLabel = "Piedra de San Francisco",
 		GoalCount = 1,
 		XPReward = 180,
-		CoinReward = 350,
+		CoinReward = 15,
 		GrantsKey = true,
 		OfferPages = {
-			"La Basílica parece terminada ante los ojos de Quito, pero falta una piedra sagrada para sellar mi pacto.",
+			"Yo escondí la última piedra del Atrio de la Iglesia de San Francisco para engañar al diablo y salvar mi alma... pero las sombras la arrastraron hasta las catacumbas bajo esta Basílica.",
 			"No busques arriba ni junto al riachuelo abierto. Adéntrate en el laberinto más hondo de las Catacumbas.",
-			"En un rincón sin salida del osario más oscuro, oculta tras una columna rota y escombros viejos, allí quedó escondida.",
-			"Tráeme esa piedra y te entregaré la Llave de la Basílica para abrir la Cámara Superior.",
+			"En un rincón sin salida del osario más oscuro, oculta tras una columna rota y escombros viejos, allí quedó escondida mi piedra de San Francisco.",
+			"Tráemela y te entregaré la Llave de la Basílica para abrir la Cámara Superior.",
 		},
 		ReminderPages = {
-			"Aún no siento el peso de esa piedra en tus manos, Cazador.",
+			"Aún no siento el peso de mi piedra del Atrio de San Francisco en tus manos, Cazador.",
 			"Búscala en el rincón sin salida más oscuro del laberinto de osarios en las Catacumbas, tras una columna quebrada...",
 		},
 		CompletePages = {
-			"¡La encontraste! Con esta última piedra mi pacto al fin respira en paz.",
+			"¡La recuperaste! La última piedra del Atrio de San Francisco al fin regresa a salvo y mi pacto respira en paz.",
 			"Como prometí, toma la Llave de la Basílica. La reja de la torre alta cederá para siempre ante ti.",
 			"Lleva estas monedas y prepárate: en lo alto de la torre acecha La Tunda.",
 		},
@@ -146,7 +145,7 @@ local STORY_QUESTS: { [string]: StoryQuestDef } = {
 		TargetLabel = "La Tunda",
 		GoalCount = 1,
 		XPReward = 300,
-		CoinReward = 600,
+		CoinReward = 20,
 		OfferPages = {
 			"Ahora que posees la Llave de la Basílica, la Cámara Superior de la Torre aguarda en el puente más alto.",
 			"Allí anida La Tunda, la Acechadora Carmesí (Nivel 22). Es veloz, letal y castiga a quien se descuida.",
@@ -158,14 +157,99 @@ local STORY_QUESTS: { [string]: StoryQuestDef } = {
 		},
 		CompletePages = {
 			"¡Asombroso! Has vencido a La Tunda y librado la torre alta de su maldición.",
-			"Toma esta generosa recompensa, Cazador. Ahora estás listo para descender hacia Iwia en las Catacumbas y la Ciudad Perdida.",
+			"Toma tu recompensa, Cazador. Ahora estás listo para descender hacia Iwia en las Catacumbas y las profundidades bajo Quito.",
 		},
 	},
 }
 
+-- ============================================================================
+-- 1B. 3 MISIONES INTRODUCTORIAS ALEATORIAS DE CANTUÑA (GUÍA INICIAL, 8–10 M)
+-- ============================================================================
+export type IntroRandomQuestDef = {
+	Id: string,
+	Title: string,
+	ObjectiveText: string,
+	TargetLabel: string,
+	GoalCount: number,
+	CoinReward: number,
+	XPReward: number,
+	TrackMode: "ParryOrPlaza" | "Silver" | "Basilica",
+	OfferPages: { string },
+	ReminderPages: { string },
+	CompletePages: { string },
+}
+
+local INTRO_RANDOM_QUESTS: { IntroRandomQuestDef } = {
+	{
+		Id = "Intro_SteelTrial",
+		Title = "Prueba del Acero",
+		ObjectiveText = "Realiza 3 Parrys exitosos o derrota 4 Aya Humas en la Plaza",
+		TargetLabel = "Parrys / Aya Humas",
+		GoalCount = 3,
+		CoinReward = 8,
+		XPReward = 45,
+		TrackMode = "ParryOrPlaza",
+		OfferPages = {
+			"Para sobrevivir en Quito debes dominar el acero. Practica tu defensa: haz 3 Parrys exitosos [F] al destello amarillo (o derrota 4 Aya Humas en la Plaza).",
+			"Vuelve cuando hayas templado tus reflejos.",
+		},
+		ReminderPages = {
+			"Sigue practicando la Prueba del Acero: logra 3 Parrys [F] o derrota Aya Humas en la Plaza.",
+		},
+		CompletePages = {
+			"¡Excelente reflejo, Cazador! El Parry te salvará frente a los peores jefes de Quito. Toma tu paga.",
+		},
+	},
+	{
+		Id = "Intro_NoviceForger",
+		Title = "Forjador Novato",
+		ObjectiveText = "Recolecta 3 de Plata derrotando enemigos y visita la Forja",
+		TargetLabel = "Plata",
+		GoalCount = 3,
+		CoinReward = 10,
+		XPReward = 50,
+		TrackMode = "Silver",
+		OfferPages = {
+			"Tu arma inicial pronto se quedará corta. Derrota enemigos para recolectar 3 de Plata y acércate a los mercaderes para mejorar tu equipo.",
+			"Tráeme noticias cuando reúnas esa Plata.",
+		},
+		ReminderPages = {
+			"Aún necesitas reunir 3 de Plata derrotando enemigos en Quito.",
+		},
+		CompletePages = {
+			"¡Bien hecho! Recuerda usar tu Plata en la Forja para subir tus armas y armaduras hasta Nivel 5.0.",
+		},
+	},
+	{
+		Id = "Intro_TempleShadows",
+		Title = "Sombras del Templo",
+		ObjectiveText = "Entra a La Basílica y derrota 3 enemigos en su interior",
+		TargetLabel = "Enemigos Basílica",
+		GoalCount = 3,
+		CoinReward = 10,
+		XPReward = 65,
+		TrackMode = "Basilica",
+		OfferPages = {
+			"Más allá de la Plaza, el verdadero peligro aguarda dentro de La Basílica. Cruza el portal, enfrenta sus sombras y derrota 3 enemigos en su interior.",
+			"Regresa vivo para reclamar tu paga.",
+		},
+		ReminderPages = {
+			"Entra al interior de La Basílica y derrota 3 enemigos para completar este encargo.",
+		},
+		CompletePages = {
+			"Has dado tu primer paso en las zonas de mayor peligro de Quito. Toma tu recompensa, Cazador.",
+		},
+	},
+}
+
+local INTRO_BY_ID: { [string]: IntroRandomQuestDef } = {}
+for _, iq in ipairs(INTRO_RANDOM_QUESTS) do
+	INTRO_BY_ID[iq.Id] = iq
+end
+
 local ALL_DONE_PAGES: { string } = {
-	"Has cumplido todas mis pruebas con honor, Cazador. La Basílica y la Plaza te deben su respiro.",
-	"Si necesitas más monedas para la Forja, revisa el Tablero de Misiones a mi lado: siempre hay contratos activos.",
+	"Has cumplido mis pruebas principales con honor, Cazador. El Atrio de San Francisco y la Plaza te deben su respiro.",
+	"Si buscas más oro, revisa el Tablero de Misiones a mi lado o vuelve a hablar conmigo para nuevos encargos rápidos.",
 }
 
 -- ============================================================================
@@ -189,26 +273,27 @@ export type DailyQuestState = {
 	Progress: number,
 }
 
+-- Rebalanceo estricto de Oro: Mínimo 5 M, Máximo absoluto global 30 M
 local DAILY_POOLS_BY_GRADE: { [string]: { DailyQuestDef } } = {
 	C = {
-		{ Id = "Daily_C_PlazaPatrol", Grade = "C", Title = "Patrulla de la Plaza", Description = "Derrota 6 Aya Humas en la Plaza Principal.", TargetLabel = "Aya Humas", GoalCount = 6, CoinReward = 90, TrackType = "KillPlaza" },
-		{ Id = "Daily_C_SteelReflex", Grade = "C", Title = "Reflejos de Acero", Description = "Realiza 5 Parrys exitosos en combate.", TargetLabel = "Parrys", GoalCount = 5, CoinReward = 100, TrackType = "Parry" },
-		{ Id = "Daily_C_CautiousHunter", Grade = "C", Title = "Cazador Precavido", Description = "Recolecta 4 de Plata de enemigos.", TargetLabel = "Plata", GoalCount = 4, CoinReward = 110, TrackType = "Silver" },
+		{ Id = "Daily_C_PlazaPatrol", Grade = "C", Title = "Patrulla de la Plaza", Description = "Derrota 6 Aya Humas en la Plaza Principal.", TargetLabel = "Aya Humas", GoalCount = 6, CoinReward = 6, TrackType = "KillPlaza" },
+		{ Id = "Daily_C_SteelReflex", Grade = "C", Title = "Reflejos de Acero", Description = "Realiza 5 Parrys exitosos en combate.", TargetLabel = "Parrys", GoalCount = 5, CoinReward = 8, TrackType = "Parry" },
+		{ Id = "Daily_C_CautiousHunter", Grade = "C", Title = "Cazador Precavido", Description = "Recolecta 4 de Plata de enemigos.", TargetLabel = "Plata", GoalCount = 4, CoinReward = 10, TrackType = "Silver" },
 	},
 	B = {
-		{ Id = "Daily_B_TempleEchoes", Grade = "B", Title = "Ecos del Templo", Description = "Derrota 5 enemigos dentro de la Basílica.", TargetLabel = "Enemigos Basílica", GoalCount = 5, CoinReward = 170, TrackType = "KillBasilica" },
-		{ Id = "Daily_B_VeilBreaker", Grade = "B", Title = "Rompevelos", Description = "Derrota 4 Bellas Auroras en el templo o catacumbas.", TargetLabel = "Bellas Auroras", GoalCount = 4, CoinReward = 190, TrackType = "KillBella" },
-		{ Id = "Daily_B_GalleryGuard", Grade = "B", Title = "Guardia de las Galerías", Description = "Derrota 5 enemigos en el 2.º o 3.º piso de la Basílica.", TargetLabel = "Enemigos Pisos 2–3", GoalCount = 5, CoinReward = 200, TrackType = "KillUpperFloors" },
+		{ Id = "Daily_B_TempleEchoes", Grade = "B", Title = "Ecos del Templo", Description = "Derrota 5 enemigos dentro de la Basílica.", TargetLabel = "Enemigos Basílica", GoalCount = 5, CoinReward = 12, TrackType = "KillBasilica" },
+		{ Id = "Daily_B_VeilBreaker", Grade = "B", Title = "Rompevelos", Description = "Derrota 4 Bellas Auroras en el templo o catacumbas.", TargetLabel = "Bellas Auroras", GoalCount = 4, CoinReward = 14, TrackType = "KillBella" },
+		{ Id = "Daily_B_GalleryGuard", Grade = "B", Title = "Guardia de las Galerías", Description = "Derrota 5 enemigos en el 2.º o 3.º piso de la Basílica.", TargetLabel = "Enemigos Pisos 2–3", GoalCount = 5, CoinReward = 16, TrackType = "KillUpperFloors" },
 	},
 	A = {
-		{ Id = "Daily_A_UndergroundCleanse", Grade = "A", Title = "Limpieza Subterránea", Description = "Derrota 8 enemigos en las Catacumbas.", TargetLabel = "Enemigos Catacumbas", GoalCount = 8, CoinReward = 280, TrackType = "KillCatacombs" },
-		{ Id = "Daily_A_SteadyForger", Grade = "A", Title = "Forjador Constante", Description = "Reúne 10 de Plata en una jornada.", TargetLabel = "Plata", GoalCount = 10, CoinReward = 290, TrackType = "Silver" },
-		{ Id = "Daily_A_NightHunt", Grade = "A", Title = "Cacería Nocturna", Description = "Derrota 12 espíritus Nvl 10–20 (Basílica o Catacumbas).", TargetLabel = "Espíritus Nvl 10–20", GoalCount = 12, CoinReward = 310, TrackType = "KillHighSpirits" },
+		{ Id = "Daily_A_UndergroundCleanse", Grade = "A", Title = "Limpieza Subterránea", Description = "Derrota 8 enemigos en las Catacumbas.", TargetLabel = "Enemigos Catacumbas", GoalCount = 8, CoinReward = 18, TrackType = "KillCatacombs" },
+		{ Id = "Daily_A_SteadyForger", Grade = "A", Title = "Forjador Constante", Description = "Reúne 10 de Plata en una jornada.", TargetLabel = "Plata", GoalCount = 10, CoinReward = 20, TrackType = "Silver" },
+		{ Id = "Daily_A_NightHunt", Grade = "A", Title = "Cacería Nocturna", Description = "Derrota 12 espíritus Nvl 10–20 (Basílica o Catacumbas).", TargetLabel = "Espíritus Nvl 10–20", GoalCount = 12, CoinReward = 24, TrackType = "KillHighSpirits" },
 	},
 	S = {
-		{ Id = "Daily_S_TowerChallenge", Grade = "S", Title = "Desafío de la Torre", Description = "Derrota a La Tunda (Nvl 22) en la Cámara Superior.", TargetLabel = "La Tunda", GoalCount = 1, CoinReward = 380, TrackType = "KillTunda" },
-		{ Id = "Daily_S_AbyssLord", Grade = "S", Title = "Señor del Abismo", Description = "Derrota al Jefe de las Catacumbas (Nvl 25).", TargetLabel = "Jefe Catacumbas", GoalCount = 1, CoinReward = 420, TrackType = "KillIwia" },
-		{ Id = "Daily_S_ParryMaster", Grade = "S", Title = "Maestro del Parry", Description = "Ejecuta 8 Parrys exitosos en combate.", TargetLabel = "Parrys", GoalCount = 8, CoinReward = 400, TrackType = "Parry" },
+		{ Id = "Daily_S_TowerChallenge", Grade = "S", Title = "Desafío de la Torre", Description = "Derrota a La Tunda (Nvl 22) en la Cámara Superior.", TargetLabel = "La Tunda", GoalCount = 1, CoinReward = 26, TrackType = "KillTunda" },
+		{ Id = "Daily_S_ParryMaster", Grade = "S", Title = "Maestro del Parry", Description = "Ejecuta 8 Parrys exitosos en combate.", TargetLabel = "Parrys", GoalCount = 8, CoinReward = 28, TrackType = "Parry" },
+		{ Id = "Daily_S_AbyssLord", Grade = "S", Title = "Señor del Abismo", Description = "Derrota al Jefe de las Catacumbas (Nvl 25).", TargetLabel = "Jefe Catacumbas", GoalCount = 1, CoinReward = 30, TrackType = "KillIwia" },
 	},
 }
 
@@ -254,6 +339,7 @@ local playerQuests: { [Player]: { [string]: QuestState } } = {}
 local playerProgress: { [Player]: { [string]: number } } = {}
 local playerContract: { [Player]: ActiveContractState } = {}
 local playerDaily: { [Player]: DailyQuestState } = {}
+local playerIntroQuest: { [Player]: { Id: string, Progress: number, LastCompletedId: string } } = {}
 
 local cantunaModel: Model? = nil
 local cantunaHead: BasePart? = nil
@@ -586,6 +672,31 @@ function QuestService.OnEnemyKilled(player: Player, profileKey: string, enemyZon
 		end
 	end
 
+	-- A2. Misión Introductoria Aleatoria de Cantuña (si tiene una activa)
+	local introSt = playerIntroQuest[player]
+	if introSt and introSt.Id ~= "" then
+		local iq = INTRO_BY_ID[introSt.Id]
+		if iq and introSt.Progress < iq.GoalCount then
+			local iMatch = false
+			if iq.TrackMode == "ParryOrPlaza" and profileKey == "AyaHuma" and (enemyZone == "Plaza" or enemyZone == "") then
+				iMatch = true
+			elseif iq.TrackMode == "Basilica" and isBasilicaZone(enemyZone) then
+				iMatch = true
+			end
+			if iMatch then
+				introSt.Progress = math.min(iq.GoalCount, introSt.Progress + 1)
+				changed = true
+				if introSt.Progress >= iq.GoalCount then
+					Remotes.Get("VendorNotify"):FireClient(player, {
+						Text = string.format("¡Encargo de Cantuña listo: %s! Regresa para cobrar +%d M.", iq.Title, iq.CoinReward),
+						Success = true,
+						Golden = true,
+					})
+				end
+			end
+		end
+	end
+
 	-- B. Misión Diaria Activa (24h rotativa por Grado C/B/A/S)
 	local dState = playerDaily[player]
 	if dState and dState.ActiveDailyId ~= "" and not dState.CompletedIds[dState.ActiveDailyId] then
@@ -635,6 +746,21 @@ function QuestService.OnParrySuccess(player: Player)
 		return
 	end
 	ensurePlayerMaps(player)
+	local introSt = playerIntroQuest[player]
+	if introSt and introSt.Id ~= "" then
+		local iq = INTRO_BY_ID[introSt.Id]
+		if iq and iq.TrackMode == "ParryOrPlaza" and introSt.Progress < iq.GoalCount then
+			introSt.Progress = math.min(iq.GoalCount, introSt.Progress + 1)
+			if introSt.Progress >= iq.GoalCount then
+				Remotes.Get("VendorNotify"):FireClient(player, {
+					Text = string.format("¡Encargo de Cantuña listo: %s! Regresa para cobrar +%d M.", iq.Title, iq.CoinReward),
+					Success = true,
+					Golden = true,
+				})
+			end
+			QuestService.SyncTracker(player)
+		end
+	end
 	local dState = playerDaily[player]
 	if not dState or dState.ActiveDailyId == "" or dState.CompletedIds[dState.ActiveDailyId] then
 		return
@@ -659,6 +785,21 @@ function QuestService.OnSilverCollected(player: Player, amount: number)
 		return
 	end
 	ensurePlayerMaps(player)
+	local introSt = playerIntroQuest[player]
+	if introSt and introSt.Id ~= "" then
+		local iq = INTRO_BY_ID[introSt.Id]
+		if iq and iq.TrackMode == "Silver" and introSt.Progress < iq.GoalCount then
+			introSt.Progress = math.min(iq.GoalCount, introSt.Progress + math.floor(amount))
+			if introSt.Progress >= iq.GoalCount then
+				Remotes.Get("VendorNotify"):FireClient(player, {
+					Text = string.format("¡Encargo de Cantuña listo: %s! Regresa para cobrar +%d M.", iq.Title, iq.CoinReward),
+					Success = true,
+					Golden = true,
+				})
+			end
+			QuestService.SyncTracker(player)
+		end
+	end
 	local dState = playerDaily[player]
 	if not dState or dState.ActiveDailyId == "" or dState.CompletedIds[dState.ActiveDailyId] then
 		return
@@ -769,25 +910,75 @@ local function spawnCantunaInPlaza()
 		prompt.Name = "TalkCantunaPrompt"
 		prompt.ObjectText = "Cantuña"
 		prompt.ActionText = "Hablar con Cantuña"
-		prompt.MaxActivationDistance = 12
+		prompt.MaxActivationDistance = 11
 		prompt.RequiresLineOfSight = false
+		prompt.ClickablePrompt = true
+		prompt.HoldDuration = 0
 		prompt.Parent = host
 
 		prompt.Triggered:Connect(function(player: Player)
+			-- 0. Si tiene una misión introductoria aleatoria de Cantuña activa o lista, resolverla primero
+			local introSt = playerIntroQuest[player]
+			if introSt and introSt.Id ~= "" then
+				local iq = INTRO_BY_ID[introSt.Id]
+				if iq then
+					if introSt.Progress >= iq.GoalCount then
+						introSt.LastCompletedId = iq.Id
+						introSt.Id = ""
+						introSt.Progress = 0
+						GameLoop.AddCoins(player, iq.CoinReward)
+						ProgressionService.AddXP(player, iq.XPReward)
+						persistToDataStore(player, false)
+						QuestService.SyncTracker(player)
+						Remotes.Get("QuestDialog"):FireClient(player, {
+							Speaker = "CANTUÑA",
+							SpeakerTitle = "MAESTRO DEL ATRIO DE SAN FRANCISCO",
+							Title = iq.Title .. " — COMPLETADA",
+							Pages = iq.CompletePages,
+							NpcModel = model,
+							RewardText = string.format("+%d Monedas  ·  +%d XP", iq.CoinReward, iq.XPReward),
+							ButtonText = "Aceptar Recompensa",
+						})
+						return
+					else
+						Remotes.Get("QuestDialog"):FireClient(player, {
+							Speaker = "CANTUÑA",
+							SpeakerTitle = "MAESTRO DEL ATRIO DE SAN FRANCISCO",
+							Title = string.format("%s (%d/%d)", iq.Title, introSt.Progress, iq.GoalCount),
+							Pages = iq.ReminderPages,
+							NpcModel = model,
+							ButtonText = "Seguir en el encargo",
+						})
+						return
+					end
+				end
+			end
+
 			local curStory = getCurrentStoryQuest(player)
 			if not curStory then
-				-- Todas las misiones completadas (asegurar llave activa)
+				-- Todas las misiones principales completadas -> ofrecer aleatoriamente 1 de las 3 misiones introductorias sin repetir la recién hecha
 				if player:GetAttribute("HasLanternKey") ~= true then
 					player:SetAttribute("HasLanternKey", true)
 					player:SetAttribute("HasBasilicaKey", true)
 				end
+				local lastId = if introSt then introSt.LastCompletedId else ""
+				local candidates: { IntroRandomQuestDef } = {}
+				for _, iq in ipairs(INTRO_RANDOM_QUESTS) do
+					if iq.Id ~= lastId then
+						table.insert(candidates, iq)
+					end
+				end
+				local pick = candidates[math.random(1, math.max(1, #candidates))] or INTRO_RANDOM_QUESTS[1]
 				Remotes.Get("QuestDialog"):FireClient(player, {
 					Speaker = "CANTUÑA",
-					SpeakerTitle = "MAESTRO CONSTRUCTOR DE QUITO",
-					Title = "Encargos de Quito",
-					Pages = ALL_DONE_PAGES,
+					SpeakerTitle = "MAESTRO DEL ATRIO DE SAN FRANCISCO",
+					Title = "Encargo de Cantuña — " .. pick.Title,
+					Pages = pick.OfferPages,
 					NpcModel = model,
-					ButtonText = "Cerrar",
+					QuestId = pick.Id,
+					ActionKind = "AcceptQuest",
+					RewardText = string.format("Recompensa: +%d Monedas  ·  +%d XP", pick.CoinReward, pick.XPReward),
+					ButtonText = "Aceptar Encargo",
 				})
 				return
 			end
@@ -910,13 +1101,20 @@ local function bindMissionBoardPrompt()
 			p.ObjectText = "Tablero de Misiones"
 			p.ActionText = "Tablero de Misiones"
 			p.KeyboardKeyCode = Enum.KeyCode.E
-			p.MaxActivationDistance = 12
+			p.MaxActivationDistance = 11
 			p.RequiresLineOfSight = false
+			p.ClickablePrompt = true
+			p.HoldDuration = 0
 			p.Parent = host
 			prompt = p
 		end
 	end
 	if prompt then
+		prompt.ClickablePrompt = true
+		prompt.RequiresLineOfSight = false
+		prompt.HoldDuration = 0
+		prompt.MaxActivationDistance = 11
+		prompt.Enabled = true
 		prompt.Triggered:Connect(function(player: Player)
 			QuestService.OpenMissionBoard(player)
 		end)
@@ -1043,6 +1241,7 @@ function QuestService.CleanupPlayer(player: Player)
 	playerProgress[player] = nil
 	playerContract[player] = nil
 	playerDaily[player] = nil
+	playerIntroQuest[player] = nil
 end
 
 -- ============================================================================
@@ -1055,16 +1254,32 @@ function QuestService.Init()
 		end
 		local action = (payload :: any).Action
 		local questId = (payload :: any).QuestId
-		if action == "Accept" and type(questId) == "string" and STORY_QUESTS[questId] then
-			local qDef = STORY_QUESTS[questId]
-			local cur = getQuestState(player, questId)
-			if cur == "NotStarted" then
-				setQuestState(player, questId, "Active")
-				setQuestProgress(player, questId, 0)
-				persistToDataStore(player, false)
+		if action == "Accept" and type(questId) == "string" then
+			if STORY_QUESTS[questId] then
+				local qDef = STORY_QUESTS[questId]
+				local cur = getQuestState(player, questId)
+				if cur == "NotStarted" then
+					setQuestState(player, questId, "Active")
+					setQuestProgress(player, questId, 0)
+					persistToDataStore(player, false)
+					QuestService.SyncTracker(player)
+					Remotes.Get("VendorNotify"):FireClient(player, {
+						Text = "Misión aceptada: " .. qDef.Title,
+						Success = true,
+						Golden = true,
+					})
+				end
+			elseif INTRO_BY_ID[questId] then
+				local iq = INTRO_BY_ID[questId]
+				local prev = playerIntroQuest[player]
+				playerIntroQuest[player] = {
+					Id = iq.Id,
+					Progress = 0,
+					LastCompletedId = if prev then prev.LastCompletedId else "",
+				}
 				QuestService.SyncTracker(player)
 				Remotes.Get("VendorNotify"):FireClient(player, {
-					Text = "Misión aceptada: " .. qDef.Title,
+					Text = string.format("Encargo de Cantuña aceptado: %s (+%d M)", iq.Title, iq.CoinReward),
 					Success = true,
 					Golden = true,
 				})
@@ -1187,7 +1402,26 @@ function QuestService.Init()
 		end)
 	end)
 
-	print("[QuestService] Cadena de 4 Misiones de Cantuña (sin armas gratis) + 4 Contratos Repetibles activos.")
+	-- Auditoría de recompensas de oro (5–30 M estricto) impresa en consola al iniciar
+	local rows: { string } = {}
+	local maxGold = 0
+	for _, qId in ipairs(STORY_ORDER) do
+		local q = STORY_QUESTS[qId]
+		maxGold = math.max(maxGold, q.CoinReward)
+		table.insert(rows, string.format("[Historia] %s=%dM", q.Title, q.CoinReward))
+	end
+	for _, iq in ipairs(INTRO_RANDOM_QUESTS) do
+		maxGold = math.max(maxGold, iq.CoinReward)
+		table.insert(rows, string.format("[Intro] %s=%dM", iq.Title, iq.CoinReward))
+	end
+	for _, g in ipairs(GRADE_ORDER) do
+		for _, d in ipairs(DAILY_POOLS_BY_GRADE[g]) do
+			maxGold = math.max(maxGold, d.CoinReward)
+			table.insert(rows, string.format("[Diaria-%s] %s=%dM", d.Grade, d.Title, d.CoinReward))
+		end
+	end
+	print(string.format("[QuestService] Tabla de Oro (Max=%dM <= 30M): %s", maxGold, table.concat(rows, " | ")))
+	print("[QuestService] Cantuña (Atrio de San Francisco + 3 intro aleatorias) + Diarias 24h activos.")
 end
 
 return QuestService

@@ -14,10 +14,9 @@ local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 local ChimborazoGuardianService = {}
 
 local GUARDIAN_PAGES: { string } = {
-	"Detente, viajero... Has descendido más allá de los murmullos de Quito, hasta el umbral que nadie osa nombrar.",
-	"Tras esta puerta grabada en oro antiguo duerme la Ciudad Perdida bajo los Andes: santuarios olvidados que el Chimborazo sepultó hace siglos.",
-	"Los sellos que guardan este paso aún resisten. Solo cuando un Cazador domine los horrores de la Basílica y venza las profundidades de las Catacumbas, la piedra cederá.",
-	"Templa tu hoja, fortalece tu espíritu y conquista el Abismo primero... Cuando estés listo, la Ciudad Perdida abrirá su destino ante ti.",
+	"Alto ahí, viajero... Más allá de este umbral subterráneo de Quito se esconden enemigos muy difíciles y peligrosos.",
+	"Las criaturas que acechan en la Ciudad Oculta no tienen piedad con los cazadores desprevenidos. Asegúrate de llevar buena armadura y armas forjadas.",
+	"No te detendré si decides cruzar: el paso está abierto ante ti. Avanza con cautela y sobrevive a las sombras.",
 }
 
 local lastTriggerToast: { [Player]: number } = {}
@@ -215,7 +214,7 @@ function ChimborazoGuardianService.Init()
 					local coins = tonumber(chest:GetAttribute("RewardCoins")) or 120
 					GameLoop.AddCoins(player, coins)
 					Remotes.Get("VendorNotify"):FireClient(player, {
-						Text = string.format("✦ ¡Tesoro del Chimborazo encontrado! +%d Monedas ✦", coins),
+						Text = string.format("✦ ¡Tesoro Subterráneo de Quito encontrado! +%d Monedas ✦", coins),
 						Success = true,
 					})
 				end)

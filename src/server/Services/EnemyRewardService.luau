@@ -107,24 +107,31 @@ function EnemyRewardService.DistributeDeathRewards(
 
 		local silverDropped = 0
 		local constDropped = 0
+		local isVIP = (plr:GetAttribute("HasPass_VIP") == true)
+		local vipLuckBonus = if isVIP then 0.15 else 0.0
 
-		if profileKey == "AyaHuma" or profileKey == "BellaAurora" then
+		if profileKey == "AyaHuma" or profileKey == "BellaAurora" or profileKey == "ElChuzalongo" or profileKey == "LaDamaTapada" then
 			-- Enemigos normales: Monedas + XP + único material normal unificado (Plata)
-			local dropProb = if level >= 10 then 0.90 else 0.78
+			local dropProb = math.min(1.0, (if level >= 10 then 0.90 else 0.78) + vipLuckBonus)
 			if math.random() <= dropProb then
-				silverDropped = if level >= 12 then math.random(2, 3) elseif level >= 6 then math.random(1, 2) else 1
+				silverDropped = if level >= 25 then math.random(3, 5) elseif level >= 12 then math.random(2, 3) elseif level >= 6 then math.random(1, 2) else 1
 				PlayerDataService.AddMaterial(plr, "Plata", silverDropped)
+			end
+			-- Bendición VIP (+15% suerte): probabilidad extra de 1 Constelación en enemigos de nivel alto (>= 25)
+			if isVIP and level >= 25 and math.random() <= 0.15 then
+				constDropped = 1
+				PlayerDataService.AddMaterial(plr, "Constelacion", 1)
 			end
 		elseif profileKey == "MinijefeSalaLlave" then
 			-- Minijefe Nvl 22 (La Tunda): Monedas altas + XP alta + 1-2 Constelaciones del Abismo + Plata extra
-			constDropped = math.random(1, 2)
-			silverDropped = math.random(4, 6)
+			constDropped = math.random(1, 2) + (if isVIP and math.random() <= 0.15 then 1 else 0)
+			silverDropped = math.random(4, 6) + (if isVIP then 1 else 0)
 			PlayerDataService.AddMaterial(plr, "Constelacion", constDropped)
 			PlayerDataService.AddMaterial(plr, "Plata", silverDropped)
 		elseif profileKey == "JefeCatacumbas" then
 			-- Jefe Nvl 25 (Iwia): Monedas altas + XP alta + 2-3 Constelaciones del Abismo + Plata extra
-			constDropped = math.random(2, 3)
-			silverDropped = math.random(6, 10)
+			constDropped = math.random(2, 3) + (if isVIP and math.random() <= 0.15 then 1 else 0)
+			silverDropped = math.random(6, 10) + (if isVIP then 2 else 0)
 			PlayerDataService.AddMaterial(plr, "Constelacion", constDropped)
 			PlayerDataService.AddMaterial(plr, "Plata", silverDropped)
 		end

@@ -517,16 +517,24 @@ local function setToolCelestialVisuals(player: Player, enabled: boolean, celesti
 	end
 end
 
+local function getCelestialConfig(wDef: WeaponConfig.WeaponDef): { RequiredHits: number, DecaySeconds: number, DurationSeconds: number, CooldownSeconds: number }
+	if wDef.HasCelestial12 then
+		return WeaponConfig.CELESTIAL_12
+	end
+	return WeaponConfig.CELESTIAL_30
+end
+
 local function broadcastComboState(player: Player, st: PlayerCombatState, justActivated: boolean)
 	local wDef = getEquippedWeaponDef(player)
+	local celCfg = getCelestialConfig(wDef)
 	local now = os.clock()
 	Remotes.Get("ComboUpdate"):FireClient(player, {
 		Combo = st.ComboCount,
-		MaxCombo = WeaponConfig.CELESTIAL_12.RequiredHits,
-		Show12Counter = wDef.HasCelestial12 == true,
+		MaxCombo = celCfg.RequiredHits,
+		Show12Counter = true,
 		Celestial = st.CelestialActive,
 		CelestialModeName = st.CelestialModeName or wDef.CelestialModeName or "MODO CELESTIAL",
-		CelestialType = st.CelestialType or wDef.CelestialType,
+		CelestialType = st.CelestialType or wDef.CelestialType or "ArchangelFire",
 		CelestialRemaining = if st.CelestialActive then math.max(0, st.CelestialEndTime - now) else 0,
 		CooldownRemaining = math.max(0, st.CelestialCooldownEnd - now),
 		JustActivated = justActivated,
@@ -538,12 +546,14 @@ function CombatService.DeactivateCelestial(player: Player, applyCooldown: boolea
 	if not st.CelestialActive then
 		return
 	end
+	local wDef = getEquippedWeaponDef(player)
+	local celCfg = getCelestialConfig(wDef)
 	st.CelestialActive = false
 	st.CelestialEndTime = 0
 	st.CelestialSwingHits = 0
 	st.ComboCount = 0
 	if applyCooldown then
-		st.CelestialCooldownEnd = os.clock() + WeaponConfig.CELESTIAL_12.CooldownSeconds
+		st.CelestialCooldownEnd = os.clock() + celCfg.CooldownSeconds
 	end
 	player:SetAttribute("CelestialActive", false)
 	player:SetAttribute("CelestialType", "")
@@ -555,30 +565,33 @@ end
 function CombatService.AddComboHit(player: Player, amount: number)
 	local st = getState(player)
 	local wDef = getEquippedWeaponDef(player)
+	local celCfg = getCelestialConfig(wDef)
 	local now = os.clock()
 	st.LastHitTime = now
 
 	local justActivated = false
-	if wDef.HasCelestial12 then
-		if st.CelestialActive then
-			st.ComboCount = WeaponConfig.CELESTIAL_12.RequiredHits
-		elseif now >= st.CelestialCooldownEnd then
-			st.ComboCount = math.min(WeaponConfig.CELESTIAL_12.RequiredHits, st.ComboCount + amount)
-			if st.ComboCount >= WeaponConfig.CELESTIAL_12.RequiredHits then
-				st.CelestialActive = true
-				st.CelestialEndTime = now + WeaponConfig.CELESTIAL_12.DurationSeconds
-				st.CelestialType = wDef.CelestialType or "ArchangelFire"
-				st.CelestialModeName = wDef.CelestialModeName or "MODO CELESTIAL"
-				st.CelestialSwingHits = 0
-				justActivated = true
-				player:SetAttribute("CelestialActive", true)
-				player:SetAttribute("CelestialType", st.CelestialType :: string)
-				attachCelestialBackRig(player, st.CelestialType :: ("ArchangelFire" | "ApocalypticStar"))
-				setToolCelestialVisuals(player, true, st.CelestialType)
-			end
+	if st.CelestialActive then
+		st.ComboCount = celCfg.RequiredHits
+	elseif now >= st.CelestialCooldownEnd then
+		st.ComboCount = math.min(celCfg.RequiredHits, st.ComboCount + amount)
+		if st.ComboCount >= celCfg.RequiredHits then
+			st.CelestialActive = true
+			st.CelestialEndTime = now + celCfg.DurationSeconds
+			st.CelestialType = wDef.CelestialType or "ArchangelFire"
+			st.CelestialModeName = wDef.CelestialModeName or "MODO CELESTIAL"
+			st.CelestialSwingHits = 0
+			justActivated = true
+			player:SetAttribute("CelestialActive", true)
+			player:SetAttribute("CelestialType", st.CelestialType :: string)
+			attachCelestialBackRig(player, st.CelestialType :: ("ArchangelFire" | "ApocalypticStar"))
+			setToolCelestialVisuals(player, true, st.CelestialType)
+			Remotes.Get("VendorNotify"):FireClient(player, {
+				Text = string.format("✦ ¡%s ACTIVADO (%ds)! ✦", tostring(st.CelestialModeName), celCfg.DurationSeconds),
+				Success = true,
+				Golden = true,
+			})
+			print(string.format("[CombatService] MODO CELESTIAL ACTIVADO (%d combos) -> %s (%s)", celCfg.RequiredHits, player.Name, tostring(st.CelestialModeName)))
 		end
-	else
-		st.ComboCount += amount
 	end
 
 	broadcastComboState(player, st, justActivated)
@@ -767,6 +780,22 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		return false
 	end
 
+	-- Inmunidad total a daño enemigo dentro de Zonas Seguras (incluyendo SafeZone_Anciano)
+	if Config.IsInSafeZone(root.Position) then
+		return false
+	end
+
+	-- Comandos de desarrollador (/dios o /noagro): inmunidad total al daño de enemigos y jefes
+	if player:GetAttribute("DevGodMode") == true or char:GetAttribute("DevGodMode") == true then
+		hum.Health = hum.MaxHealth
+		return false
+	end
+	if player:GetAttribute("DevNoAggro") == true or char:GetAttribute("DevNoAggro") == true then
+		if player:GetAttribute("DevForceBossAggro") ~= true then
+			return false
+		end
+	end
+
 	-- 0. Verificación obligatoria de línea de visión (PROHIBIDO pegar a través de muros o rejas cerradas)
 	local dRoot = demonModel and demonModel:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if dRoot then
@@ -812,13 +841,19 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 	if not isUnblockable and st.IsBlocking and (now - st.BlockStartTime) <= parryWindow then
 		local isBossLike = (demonModel:GetAttribute("StunImmuneBasic") == true or demonModel:GetAttribute("IsBoss") == true or demonModel:GetAttribute("IsMiniBoss") == true)
 		if isBossLike then
-			-- En Jefes/Minijefes reduce postura; al llegar a 0 produce un desequilibrio breve (0.85s)
+			-- IA Adaptativa anti-cheese: contabilizar Parrys consecutivos e inmunidad a stun-lock (6s)
+			local consec = (tonumber(demonModel:GetAttribute("ConsecutiveParries")) or 0) + 1
+			demonModel:SetAttribute("ConsecutiveParries", consec)
+			local immuneUntil = tonumber(demonModel:GetAttribute("StunImmuneUntil")) or 0
 			local curPosture = tonumber(demonModel:GetAttribute("BossPosture")) or 100
 			local nextPosture = curPosture - 35
 			if nextPosture <= 0 then
 				demonModel:SetAttribute("BossPosture", 100)
-				demonModel:SetAttribute("StunUntil", now + 0.85)
-				ProceduralAnimator.TriggerParryStun(demonModel, 0.85)
+				if now >= immuneUntil then
+					demonModel:SetAttribute("StunUntil", now + 0.85)
+					demonModel:SetAttribute("StunImmuneUntil", now + 6.0)
+					ProceduralAnimator.TriggerParryStun(demonModel, 0.85)
+				end
 			else
 				demonModel:SetAttribute("BossPosture", nextPosture)
 			end
@@ -847,6 +882,7 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 
 		if demonHum and demonRoot and demonHum.Health > 0 then
 			demonHum:TakeDamage(riposteDmg)
+			CombatService.AddComboHit(player, 2) -- Parry perfecto otorga +2 carga hacia Modo Celestial
 			if not isBossLike then
 				local pushDir = (demonRoot.Position - root.Position) * Vector3.new(1, 0, 1)
 				pushDir = if pushDir.Magnitude > 0.01 then pushDir.Unit else root.CFrame.LookVector
@@ -931,7 +967,11 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		})
 	end
 	if not hasHyperArmor then
-		CombatService.ResetCombo(player)
+		-- No borrar toda la barra a 0 por 1 roce: solo penalizar -2 golpes mientras carga Modo Celestial
+		if not st.CelestialActive and st.ComboCount > 0 then
+			st.ComboCount = math.max(0, st.ComboCount - 2)
+			broadcastComboState(player, st, false)
+		end
 	elseif not unblockable then
 		Remotes.Get("CombatFeedback"):FireClient(player, {
 			Position = root.Position + Vector3.new(0, 3.0, 0),
@@ -1180,13 +1220,9 @@ function CombatService.ApplyEquippedLoadout(player: Player)
 	player:SetAttribute("WeaponClass", wDef.WeaponClass)
 	player:SetAttribute("WeaponWalkSpeedMult", 1 + (wDef.CombatWalkSpeedBonus or 0))
 
-	-- Si cambió de arma fuera de las 2 Celestiales, desactivar Modo Celestial activo
+	-- Refrescar barra de combo (12 para las 2 Celestiales, 30 para todas las demás armas)
 	local st = getState(player)
-	if st.CelestialActive and not wDef.HasCelestial12 then
-		CombatService.DeactivateCelestial(player, false)
-	else
-		broadcastComboState(player, st, false)
-	end
+	broadcastComboState(player, st, false)
 
 	-- Reconstruir el Tool 3D con el modelo, colores anti-gris, trail y VFX exactos del arma equipada
 	CombatService.GiveHunterSword(player, true)
@@ -1569,7 +1605,7 @@ function CombatService.Init()
 				end
 			elseif st.ComboCount > 0 then
 				local wDef = getEquippedWeaponDef(player)
-				local decaySec = if wDef.HasCelestial12 then WeaponConfig.CELESTIAL_12.DecaySeconds else 8.0
+				local decaySec = getCelestialConfig(wDef).DecaySeconds
 				if (now - st.LastHitTime) >= decaySec then
 					CombatService.ResetCombo(player)
 				end

@@ -24,9 +24,10 @@ local playerGui = player:WaitForChild("PlayerGui")
 local gui = Instance.new("ScreenGui")
 gui.Name = "QuestDialogUI"
 gui.ResetOnSpawn = false
-gui.IgnoreGuiInset = true
+gui.IgnoreGuiInset = false
+gui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.DisplayOrder = 15
+gui.DisplayOrder = 25
 gui.Parent = playerGui
 
 -- Blur suave cinematográfico exclusivo del diálogo
@@ -47,12 +48,12 @@ tickSound.SoundId = "rbxassetid://12221967"
 tickSound.Volume = 0.12
 tickSound.Parent = SoundService
 
--- Contenedor principal en la parte inferior centrada (con margen holgado y sin look plano)
+-- Contenedor principal en la parte inferior centrada (margen seguro -18 para Tablet/Celular)
 local stage = Instance.new("Frame")
 stage.Name = "CinematicDialogueRoot"
 stage.AnchorPoint = Vector2.new(0.5, 1)
-stage.Position = UDim2.new(0.5, 0, 1, -28)
-stage.Size = UDim2.new(0, 680, 0, 198)
+stage.Position = UDim2.new(0.5, 0, 1, -18)
+stage.Size = UDim2.new(0, 680, 0, 206)
 stage.BackgroundTransparency = 1
 stage.Visible = false
 stage.Parent = gui
@@ -277,25 +278,46 @@ local function makeDialogBtn(name: string, pos: UDim2, size: UDim2, topCol: Colo
 	return root, cap, lbl, grad
 end
 
+local guideRoot, guideCap = makeDialogBtn(
+	"ControlsGuideBtn",
+	UDim2.new(0, 18, 1, -46),
+	UDim2.new(0, 148, 0, 36),
+	Color3.fromRGB(48, 92, 168),
+	Color3.fromRGB(28, 54, 112),
+	Color3.fromRGB(14, 26, 58),
+	"¿Cómo se juega?"
+)
+guideRoot.Visible = false
+
 local closeRoot, closeCap = makeDialogBtn(
 	"CloseDialogBtn",
 	UDim2.new(1, -304, 1, -46),
-	UDim2.new(0, 118, 0, 34),
+	UDim2.new(0, 118, 0, 36),
 	Color3.fromRGB(72, 58, 66),
 	Color3.fromRGB(44, 34, 42),
 	Color3.fromRGB(24, 18, 24),
-	"[Esc] Cerrar"
+	if UserInputService.TouchEnabled then "Cerrar" else "[Esc] Cerrar"
 )
 
 local primaryRoot, primaryCap, primaryLbl, primaryGrad = makeDialogBtn(
 	"PrimaryDialogBtn",
 	UDim2.new(1, -176, 1, -46),
-	UDim2.new(0, 156, 0, 34),
+	UDim2.new(0, 158, 0, 36),
 	Color3.fromRGB(238, 178, 52),
 	Color3.fromRGB(168, 106, 18),
 	Color3.fromRGB(92, 54, 10),
-	"[E] Siguiente"
+	if UserInputService.TouchEnabled then "Siguiente ▶" else "[E] Siguiente ▶"
 )
+
+-- Área táctil sobre el texto del diálogo para avanzar página con 1 toque en celular/tablet
+local tapAdvanceBtn = Instance.new("TextButton")
+tapAdvanceBtn.Name = "TapAdvanceArea"
+tapAdvanceBtn.Position = UDim2.new(0, 12, 0, 16)
+tapAdvanceBtn.Size = UDim2.new(1, -24, 1, -68)
+tapAdvanceBtn.BackgroundTransparency = 1
+tapAdvanceBtn.Text = ""
+tapAdvanceBtn.ZIndex = 5
+tapAdvanceBtn.Parent = bodyCard
 
 -- ============================================================================
 -- ESTADO DE CONVERSACIÓN, CÁMARA CINEMATOGRÁFICA Y MÁQUINA DE ESCRIBIR
@@ -388,10 +410,43 @@ local function restoreCamera()
 	savedCameraCF = nil
 end
 
+local function isTouchDevice(): boolean
+	return UserInputService.TouchEnabled or (player:GetAttribute("ForceMobileUI") == true) or (player:GetAttribute("TestTouchEnabled") == true)
+end
+
+local function getControlsGuidePages(): { string }
+	if isTouchDevice() then
+		return {
+			"COMBATE EN MÓVIL/TABLET: Toca el botón rojo ATACAR para golpear. Cuando un enemigo brille en AMARILLO, toca el botón azul PARRY justo a tiempo para bloquearlo y aturdirlo. Si brilla en ROJO, es imbloqueable: usa el botón turquesa DASH para esquivar.",
+			"EQUIPO Y TIENDAS (MÓVIL): Toca el menú izquierdo (Personaje, Inventario, Armaduras y Misiones) para equiparte. Acércate a los vendedores o al Tablero y toca el botón en pantalla para abrir tiendas y mejorar armas en la Forja. (En PC: Clic Izq, F/Clic Der, Shift, C, B, K y E).",
+		}
+	else
+		return {
+			"COMBATE EN PC: Usa [Clic Izquierdo] para atacar y encadenar tu combo. Cuando un enemigo brille en AMARILLO, pulsa [F] o [Clic Derecho] justo a tiempo para hacer Parry y aturdirlo. Si brilla en ROJO, esquiva con [Shift].",
+			"EQUIPO Y TIENDAS (PC): Usa [C] Personaje, [B] Inventario y [K] Armaduras para equiparte. Presiona [E] frente a los vendedores de la Plaza y el Tablero de Misiones para comprar, vender o mejorar tu equipo en la Forja. (En Móvil: botones ATACAR, PARRY y DASH).",
+		}
+	end
+end
+
+local function adaptTutorialPlaceholders(rawPages: { string }): { string }
+	local guide = getControlsGuidePages()
+	local out: { string } = {}
+	for _, p in ipairs(rawPages) do
+		if p == "__CONTROLS_COMBAT__" then
+			table.insert(out, guide[1])
+		elseif p == "__CONTROLS_MENUS__" then
+			table.insert(out, guide[2])
+		else
+			table.insert(out, p)
+		end
+	end
+	return out
+end
+
 local function updatePrimaryButton()
 	local isLast = (pageIdx >= #pages)
 	if not isLast then
-		primaryLbl.Text = "[E] Siguiente"
+		primaryLbl.Text = if isTouchDevice() then "Siguiente ▶" else "[E] Siguiente ▶"
 		primaryGrad.Color = ColorSequence.new(Color3.fromRGB(238, 178, 52), Color3.fromRGB(168, 106, 18))
 		primaryRoot.BackgroundColor3 = Color3.fromRGB(92, 54, 10)
 	elseif currentActionKind == "AcceptQuest" then
@@ -458,8 +513,9 @@ local function closeDialog()
 	stage.Visible = false
 	setBlur(0, 0.28)
 	restoreCamera()
-	-- Restaurar ProximityPrompts y dock inferior del HUD
+	-- Restaurar ProximityPrompts, HUD y controles táctiles
 	ProximityPromptService.Enabled = true
+	player:SetAttribute("DialogueActive", false)
 	player:SetAttribute("HideBottomDock", false)
 end
 
@@ -485,6 +541,20 @@ end
 
 primaryCap.MouseButton1Click:Connect(onPrimaryPressed)
 closeCap.MouseButton1Click:Connect(closeDialog)
+tapAdvanceBtn.MouseButton1Click:Connect(function()
+	if isOpen and isTouchDevice() then
+		onPrimaryPressed()
+	end
+end)
+guideCap.MouseButton1Click:Connect(function()
+	if not isOpen then return end
+	questTitleLbl.Text = "GUÍA DE CONTROLES (PC Y MÓVIL)"
+	rewardLbl.Text = ""
+	currentActionKind = nil
+	finalButtonText = "Entendido"
+	pages = getControlsGuidePages()
+	showPage(1)
+end)
 
 UserInputService.InputBegan:Connect(function(input: InputObject, gp: boolean)
 	if not isOpen then return end
@@ -535,17 +605,22 @@ Remotes.Get("QuestDialog").OnClientEvent:Connect(function(data: any)
 	currentActionKind = if type(data.ActionKind) == "string" then data.ActionKind else nil
 
 	if type(data.Pages) == "table" and #data.Pages > 0 then
-		pages = {}
+		local rawList: { string } = {}
 		for _, p in ipairs(data.Pages) do
-			table.insert(pages, tostring(p))
+			table.insert(rawList, tostring(p))
 		end
+		pages = adaptTutorialPlaceholders(rawList)
 	else
 		pages = splitTextIntoShortPages(tostring(data.Text or ""))
 	end
 
-	-- Ocultar ProximityPrompts y dock inferior + enfocar cámara al NPC con Blur suave
+	-- Mostrar botón rápido "¿Cómo se juega?" siempre que hables con Cantuña
+	guideRoot.Visible = (string.upper(speakerLbl.Text) == "CANTUÑA")
+
+	-- Ocultar ProximityPrompts, HUD principal y controles táctiles + enfocar cámara al NPC con Blur suave
 	isOpen = true
 	ProximityPromptService.Enabled = false
+	player:SetAttribute("DialogueActive", true)
 	player:SetAttribute("HideBottomDock", true)
 	player:SetAttribute("ActiveMenuPanel", "")
 	setBlur(8, 0.35)
@@ -554,7 +629,7 @@ Remotes.Get("QuestDialog").OnClientEvent:Connect(function(data: any)
 	stage.Position = UDim2.new(0.5, 0, 1, 20)
 	stage.Visible = true
 	TweenService:Create(stage, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-		Position = UDim2.new(0.5, 0, 1, -28),
+		Position = UDim2.new(0.5, 0, 1, -18),
 	}):Play()
 
 	showPage(1)

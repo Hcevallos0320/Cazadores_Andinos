@@ -116,60 +116,38 @@ transitionRemote.OnClientEvent:Connect(function(payload: { Entering: boolean, Ti
 end)
 
 -- ============================================================================
--- DESBLOQUEO PERMANENTE LOCAL DE LA PUERTA DE LA TUNDA (SIN PROMPTS DUPLICADOS)
--- Si UnlockedTundaChamber == true para este jugador:
---   - Oculta/desactiva MiniBossGatePrompt y MiniBossExitPrompt en su cliente
---   - Abre físicamente (CanCollide=false + animación vertical) las hojas MiniBoss_LockedGate* solo en su cliente
+-- ACCESO POR TELETRANSPORTE A LA GUARIDA DE LA TUNDA (REJA SIEMPRE CERRADA)
+-- La reja MiniBoss_LockedGate* permanece SIEMPRE cerrada y sólida para impedir
+-- que jugadores sin llave entren caminando. Solo se entra/sale usando los
+-- ProximityPrompt ("Subir" / "Salir") que validan llave o desbloqueo permanente.
 -- ============================================================================
-local gateOpenedLocally = false
-local function applyLocalTundaGateState()
-	local unlocked = (player:GetAttribute("UnlockedTundaChamber") == true)
-	if not unlocked then
-		return
-	end
+local function enforceClosedTundaGateAndPrompts()
 	local chamber = Workspace:FindFirstChild("BasilicaInteriorChamber")
 	if not chamber then
 		return
 	end
 
-	-- Destruir/ocultar el prompt de llave y el de salida por teletransporte en el cliente (paso libre caminando)
 	local gatePrompt = chamber:FindFirstChild("MiniBossGatePrompt", true)
 	if gatePrompt and gatePrompt:IsA("ProximityPrompt") then
-		gatePrompt.Enabled = false
+		gatePrompt.Enabled = true
 	end
 	local exitPrompt = chamber:FindFirstChild("MiniBossExitPrompt", true)
 	if exitPrompt and exitPrompt:IsA("ProximityPrompt") then
-		exitPrompt.Enabled = false
+		exitPrompt.Enabled = true
 	end
 
-	-- Hacer la reja transitable y abrirla visualmente solo para este jugador
 	for _, desc in ipairs(chamber:GetDescendants()) do
 		if desc:IsA("BasePart") and string.find(desc.Name, "MiniBoss_LockedGate", 1, true) then
-			desc.CanCollide = false
-			desc.CanQuery = false
-			if not desc:GetAttribute("LocalGateOpened") then
-				desc:SetAttribute("LocalGateOpened", true)
-				TweenService:Create(desc, TweenInfo.new(0.85, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-					CFrame = desc.CFrame + Vector3.new(0, 15.5, 0),
-					Transparency = 0.72,
-				}):Play()
-			end
+			desc.CanCollide = true
+			desc.CanQuery = true
 		end
 	end
-	gateOpenedLocally = true
 end
 
-player:GetAttributeChangedSignal("UnlockedTundaChamber"):Connect(applyLocalTundaGateState)
+player:GetAttributeChangedSignal("UnlockedTundaChamber"):Connect(enforceClosedTundaGateAndPrompts)
 Workspace.ChildAdded:Connect(function(ch)
 	if ch.Name == "BasilicaInteriorChamber" then
-		task.delay(0.5, applyLocalTundaGateState)
+		task.delay(0.5, enforceClosedTundaGateAndPrompts)
 	end
 end)
-task.spawn(function()
-	while true do
-		if player:GetAttribute("UnlockedTundaChamber") == true then
-			applyLocalTundaGateState()
-		end
-		task.wait(1.5)
-	end
-end)
+task.delay(1.0, enforceClosedTundaGateAndPrompts)

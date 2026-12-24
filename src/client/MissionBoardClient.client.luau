@@ -117,7 +117,10 @@ end
 local boardGui = Instance.new("ScreenGui")
 boardGui.Name = "MissionBoardUI"
 boardGui.ResetOnSpawn = false
-boardGui.IgnoreGuiInset = true
+boardGui.IgnoreGuiInset = false
+pcall(function()
+	boardGui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+end)
 boardGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 boardGui.DisplayOrder = 15
 boardGui.Parent = playerGui

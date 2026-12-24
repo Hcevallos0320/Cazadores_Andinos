@@ -14,6 +14,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
 
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local WeaponConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponConfig"))
@@ -29,7 +30,10 @@ local vendorNotifyRemote = Remotes.Get("VendorNotify")
 local gui = Instance.new("ScreenGui")
 gui.Name = "VendorShopUI"
 gui.ResetOnSpawn = false
-gui.IgnoreGuiInset = true
+gui.IgnoreGuiInset = false
+pcall(function()
+	gui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+end)
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.DisplayOrder = 15
 gui.Parent = playerGui
@@ -379,6 +383,7 @@ local function create3DButton(
 
 	return {
 		Root = root,
+		Wrap = root,
 		Cap = cap,
 		Label = lbl,
 		Grad = grad,
@@ -637,7 +642,8 @@ end
 local modal = Instance.new("Frame")
 modal.Name = "CommercialShopModal"
 modal.AnchorPoint = Vector2.new(0.5, 0.5)
-modal.Position = UDim2.new(0.5, 0, 0.5, 0)
+modal.Position = UDim2.new(0.5, 0, 0.53, 0)
+modal.Active = true
 modal.Size = UDim2.new(0, 880, 0, 560)
 modal.BackgroundColor3 = Color3.fromRGB(14, 15, 22)
 modal.BorderSizePixel = 0
@@ -2079,10 +2085,19 @@ vendorOpenRemote.OnClientEvent:Connect(function(payload: any)
 		if shopBlur then
 			TweenService:Create(shopBlur, TweenInfo.new(0.22), { Size = 10 }):Play()
 		end
+		gui.Enabled = true
 		modal.Visible = true
-		modalScale.Scale = 0.92
+		local cam = Workspace.CurrentCamera
+		local targetScale = 1.0
+		if cam then
+			local vp = cam.ViewportSize
+			local baseW = math.max(1, modal.Size.X.Offset)
+			local baseH = math.max(1, modal.Size.Y.Offset)
+			targetScale = math.clamp(math.min(1.0, (vp.X * 0.92) / baseW, (vp.Y * 0.86) / baseH), 0.42, 1.0)
+		end
+		modalScale.Scale = targetScale * 0.92
 		TweenService:Create(modalScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-			Scale = 1,
+			Scale = targetScale,
 		}):Play()
 	end
 

@@ -17,11 +17,13 @@ local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("R
 local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
 local OverheadHealthBar = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("OverheadHealthBar"))
 local CombatService = require(script.Parent.Parent:WaitForChild("CombatService"))
+local BossAdaptiveAI = require(script.Parent:WaitForChild("BossAdaptiveAI"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 local ProgressionService = require(script.Parent:WaitForChild("ProgressionService"))
 local EnemyRewardService = require(script.Parent:WaitForChild("EnemyRewardService"))
 
 local MiniBossService = {}
+local mbAdaptiveTracker = BossAdaptiveAI.NewTracker()
 
 local MB_STATS = CombatBalanceConfig.ComputeEnemyStats("MinijefeSalaLlave", 22)
 local MINIBOSS_NAME = MB_STATS.Profile.DisplayName
@@ -147,6 +149,11 @@ local function findPlayerInArenaZone(zone: BasePart, chamber: Instance): (Player
 	local bestD = math.huge
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local ch = plr.Character
+		if (plr:GetAttribute("DevNoAggro") == true or (ch and ch:GetAttribute("DevNoAggro") == true))
+			and plr:GetAttribute("DevForceBossAggro") ~= true
+		then
+			continue
+		end
 		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
 		local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if hum and r and hum.Health > 0 and isPointInZone(r.Position, zone) and isMiniBossDoorAccessible(chamber, r.Position, zone) then
@@ -528,13 +535,18 @@ local function spawnMiniBoss()
 
 	hum.HealthChanged:Connect(function(hp)
 		if rig.Dead or rig.State == "Idle" then return end
+		local maxHPNow = math.max(1, hum.MaxHealth)
+		local curPhase = if (hp / maxHPNow) < 0.50 then 2 else 1
+		if curPhase == 2 then
+			BossAdaptiveAI.ActivateRageAura(mbAdaptiveTracker, rig.Model, Color3.fromRGB(220, 28, 56))
+		end
 		if rig.State == "Combat" or rig.State == "Intro" then
 			broadcastMiniBossHUD({
 				Visible = true,
 				Name = MINIBOSS_NAME,
 				Health = math.max(0, math.floor(hp)),
-				MaxHealth = MAX_HP,
-				Phase = 1,
+				MaxHealth = math.floor(maxHPNow),
+				Phase = curPhase,
 			}, rig.ArenaZone)
 		end
 
@@ -591,8 +603,10 @@ local function spawnMiniBoss()
 end
 
 local function resetMiniBossToIdle(mb: MiniBossRig)
+	mbAdaptiveTracker = BossAdaptiveAI.NewTracker()
 	mb.State = "Idle"
 	mb.Attack = "None"
+	mb.Humanoid.MaxHealth = MAX_HP
 	mb.Humanoid.Health = MAX_HP
 	mb.Model:SetAttribute("Invulnerable", true)
 	mb.Root.Anchored = true
@@ -688,6 +702,20 @@ local function stepMiniBoss(dt: number)
 	end
 
 	local distToPlayer = (pRoot.Position - mb.Root.Position).Magnitude
+	local playersInRoom = 0
+	for _, p in ipairs(Players:GetPlayers()) do
+		local ch = p.Character
+		local h = ch and ch:FindFirstChildOfClass("Humanoid")
+		local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if h and r and h.Health > 0 and isPointInZone(r.Position, mb.ArenaZone) then
+			playersInRoom += 1
+		end
+	end
+	BossAdaptiveAI.ApplyMultiplayerScaling(mbAdaptiveTracker, mb.Model, mb.Humanoid, MAX_HP, playersInRoom)
+	local isRage = (mb.Humanoid.MaxHealth > 0 and (mb.Humanoid.Health / mb.Humanoid.MaxHealth) < 0.50)
+	local isKiting, kiteSpeedMult = BossAdaptiveAI.UpdateKiting(mbAdaptiveTracker, distToPlayer, dt)
+	mb.Humanoid.WalkSpeed = WALK_SPEED * (if isRage then 1.15 else 1.0) * kiteSpeedMult
+
 	if mb.Attack ~= "None" and (now - mb.AttackStart) >= mb.AttackDuration then
 		mb.Attack = "None"
 	end
@@ -700,27 +728,50 @@ local function stepMiniBoss(dt: number)
 			mb.Humanoid:MoveTo(mb.Root.Position)
 		end
 		if now >= mb.NextAttackTime then
+			local decision = BossAdaptiveAI.EvaluateAttack(mb.Model, isRage)
 			mb.AttackStart = now
 			local flatLook = Vector3.new(pRoot.Position.X, mb.Root.Position.Y, pRoot.Position.Z)
 			mb.Root.CFrame = CFrame.lookAt(mb.Root.Position, flatLook)
 
-			if distToPlayer <= 12.0 then
+			if decision.ForceUnblockable then
+				mb.Attack = "AbyssWhip"
+				mb.AttackDuration = 1.50
+				pcall(castAbyssWhip, mb)
+			elseif isKiting and distToPlayer > 18.0 then
+				mb.Attack = "CrimsonDarts"
+				mb.AttackDuration = 1.15
+				pcall(function()
+					Remotes.Get("EnemyVFX"):FireAllClients({
+						Kind = "Telegraph",
+						Position = mb.Root.Position + Vector3.new(0, 4.4, 0),
+						Theme = "MiniBoss",
+						AttackKind = "Heavy",
+						Duration = 0.45,
+					})
+				end)
+				task.delay(0.45, function()
+					if activeMiniBoss and not activeMiniBoss.Dead and activeMiniBoss.State == "Combat" and pRoot.Parent then
+						pcall(castCrimsonDarts, mb, pRoot)
+					end
+				end)
+			elseif distToPlayer <= 12.0 then
 				if math.random() < 0.58 then
 					mb.Attack = "ClawFlurry"
 					mb.AttackDuration = 1.45
-					-- FASE 1: Windup obligatorio (0.48s) con Diamante Amarillo/Blanco Parryable protegido por pcall
+					local windupDur = math.max(0.35, 0.48 + decision.WindupDelta)
+					-- FASE 1: Windup obligatorio con Diamante Amarillo/Blanco Parryable protegido por pcall
 					pcall(function()
 						Remotes.Get("EnemyVFX"):FireAllClients({
 							Kind = "Telegraph",
 							Position = mb.Root.Position + Vector3.new(0, 4.4, 0),
 							Theme = "MiniBoss",
 							AttackKind = "Parryable",
-							Duration = 0.48,
+							Duration = windupDur,
 						})
 					end)
 					-- FASE 2: 3 zarpazos alternando los 4 brazos tras el windup
 					for hitIdx = 1, 3 do
-						task.delay(0.48 + 0.24 * (hitIdx - 1), function()
+						task.delay(windupDur + 0.24 * (hitIdx - 1), function()
 							if not activeMiniBoss or activeMiniBoss.Dead or activeMiniBoss.State ~= "Combat" then return end
 							local st = activeMiniBoss.Model:GetAttribute("StunUntil")
 							if type(st) == "number" and os.clock() < st then
@@ -779,8 +830,11 @@ local function stepMiniBoss(dt: number)
 					end
 				end)
 			end
-			-- FASE 3: Recuperación clara
-			mb.NextAttackTime = now + mb.AttackDuration + 0.85
+			-- FASE 3: Recuperación clara (-22% en Fase II)
+			mb.NextAttackTime = now + mb.AttackDuration + (0.85 * decision.CooldownMult)
+			if decision.ShouldChainRedFollowup then
+				mb.NextAttackTime = now + mb.AttackDuration + 0.35
+			end
 		end
 	end
 

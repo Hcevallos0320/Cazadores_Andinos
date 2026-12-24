@@ -1,0 +1,40 @@
+[Script Info]
+Title: Cazadores Andinos: La Basilica Promo 9x16
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sub,Arial,68,&H00FFFFFF,&H0037AFD4,&H00000000,&H88000000,-1,0,0,0,100,100,1,0,1,5,3,2,90,140,360,1
+Style: PromoBanner,Arial,54,&H0037AFD4,&H00FFFFFF,&H00000000,&HC0120E0B,-1,0,0,0,100,100,1.5,0,3,16,0,8,60,60,210,1
+Style: OutroTitle,Arial,60,&H0037AFD4,&H00FFFFFF,&H00000000,&H99000000,-1,0,0,0,100,100,1.5,0,1,5,3,8,60,60,200,1
+Style: OutroSub,Arial,46,&H00FFFFFF,&H0037AFD4,&H00000000,&H99000000,-1,0,0,0,100,100,1,0,1,4,2,8,60,60,285,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:01.35,Sub,,0,0,0,,{\fad(80,80)}¿CREES QUE PUEDES
+Dialogue: 0,0:00:01.35,0:00:02.90,Sub,,0,0,0,,{\fad(80,80)}SOBREVIVIR LA NOCHE EN {\c&H0037AFD4&}QUITO{\c&H00FFFFFF&}?
+Dialogue: 0,0:00:03.10,0:00:04.55,Sub,,0,0,0,,{\fad(80,80)}YA ESTÁ DISPONIBLE
+Dialogue: 0,0:00:04.55,0:00:06.10,Sub,,0,0,0,,{\fad(80,80)}CAZADORES ANDINOS:
+Dialogue: 0,0:00:06.10,0:00:07.65,Sub,,0,0,0,,{\fad(80,80)}LA BASÍLICA EN ROBLOX
+Dialogue: 0,0:00:07.80,0:00:09.35,Sub,,0,0,0,,{\fad(80,80)}COMBATES INTENSOS CON {\c&H0037AFD4&}PARRY{\c&H00FFFFFF&}
+Dialogue: 0,0:00:09.35,0:00:10.95,Sub,,0,0,0,,{\fad(80,80)}Y ARMAS CELESTIALES
+Dialogue: 0,0:00:11.00,0:00:12.75,Sub,,0,0,0,,{\fad(80,80)}LEYENDAS REALES DE ECUADOR
+Dialogue: 0,0:00:12.75,0:00:14.35,Sub,,0,0,0,,{\fad(80,80)}COMO {\c&H0037AFD4&}LA TUNDA{\c&H00FFFFFF&},
+Dialogue: 0,0:00:14.35,0:00:15.60,Sub,,0,0,0,,{\fad(80,80)}EL AYA HUMA
+Dialogue: 0,0:00:15.60,0:00:16.95,Sub,,0,0,0,,{\fad(80,80)}Y EL SEÑOR DEL ABISMO
+Dialogue: 0,0:00:17.15,0:00:18.75,Sub,,0,0,0,,{\fad(80,80)}ENTRA HOY Y CANJEA
+Dialogue: 0,0:00:18.75,0:00:20.65,Sub,,0,0,0,,{\fad(80,80)}EL CÓDIGO {\c&H0037AFD4&}{\c&H0037AFD4&}QUITO{\c&H00FFFFFF&}2026{\c&H00FFFFFF&}
+Dialogue: 0,0:00:20.65,0:00:23.00,Sub,,0,0,0,,{\fad(80,80)}TU RECOMPENSA GRATIS
+Dialogue: 0,0:00:23.20,0:00:25.45,Sub,,0,0,0,,{\fad(80,80)}SI TIENES CUENTA +16,
+Dialogue: 0,0:00:25.45,0:00:27.35,Sub,,0,0,0,,{\fad(80,80)}AYÚDANOS JUGANDO PARA
+Dialogue: 0,0:00:27.35,0:00:29.25,Sub,,0,0,0,,{\fad(80,80)}LLEGAR A {\c&H0037AFD4&}100 JUGADORES{\c&H00FFFFFF&}
+Dialogue: 0,0:00:29.25,0:00:31.50,Sub,,0,0,0,,{\fad(80,80)}Y LIBERARLO PARA TODOS
+Dialogue: 0,0:00:31.75,0:00:33.65,Sub,,0,0,0,,{\fad(80,80)}EL ENLACE EN MI PERFIL
+Dialogue: 0,0:00:33.85,0:00:35.80,Sub,,0,0,0,,{\fad(80,80)}¿TE ATREVES A ENTRAR?
+Dialogue: 2,0:00:16.80,0:00:23.20,PromoBanner,,0,0,0,,{\fad(200,250)}★ CÓDIGO GRATIS: QUITO2026 ★
+Dialogue: 2,0:00:33.23,0:00:36.78,OutroTitle,,0,0,0,,{\fad(250,150)}CAZADORES ANDINOS: LA BASÍLICA
+Dialogue: 2,0:00:33.23,0:00:36.78,OutroSub,,0,0,0,,{\fad(250,150)}JUEGA GRATIS EN ROBLOX (+16)

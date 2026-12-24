@@ -12,7 +12,11 @@ local Workspace = game:GetService("Workspace")
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 
 local BasilicaPortalService = {}
-local teleportDebounce: { [Player]: number } = {}
+local teleportDebounce: { [number]: number } = {}
+
+Players.PlayerRemoving:Connect(function(plr: Player)
+	teleportDebounce[plr.UserId] = nil
+end)
 
 local function getChamber(): Instance?
 	return Workspace:FindFirstChild("BasilicaInteriorChamber") or Workspace:FindFirstChild("BasilicaInteriorZone")
@@ -133,10 +137,11 @@ end
 
 local function teleportWithFade(player: Player, targetCF: CFrame, entering: boolean, titleText: string, zone: string?)
 	local now = os.clock()
-	if now - (teleportDebounce[player] or 0) < 1.5 then
+	local uid = player.UserId
+	if now - (teleportDebounce[uid] or 0) < 1.5 then
 		return
 	end
-	teleportDebounce[player] = now
+	teleportDebounce[uid] = now
 
 	Remotes.Get("BasilicaTransition"):FireClient(player, {
 		Entering = entering,
@@ -224,6 +229,8 @@ function BasilicaPortalService.Init()
 		enterPrompt.HoldDuration = 0
 		enterPrompt.MaxActivationDistance = 14
 		enterPrompt.RequiresLineOfSight = false
+		enterPrompt.ClickablePrompt = true
+		enterPrompt.Enabled = true
 		enterPrompt.Parent = extAnchor
 
 		enterPrompt.Triggered:Connect(function(player: Player)
@@ -256,6 +263,8 @@ function BasilicaPortalService.Init()
 			exitPrompt.HoldDuration = 0
 			exitPrompt.MaxActivationDistance = 14
 			exitPrompt.RequiresLineOfSight = false
+			exitPrompt.ClickablePrompt = true
+			exitPrompt.Enabled = true
 			exitPrompt.Parent = exitAnchor
 
 			exitPrompt.Triggered:Connect(function(player: Player)
@@ -277,6 +286,8 @@ function BasilicaPortalService.Init()
 			catPrompt.HoldDuration = 0
 			catPrompt.MaxActivationDistance = 14
 			catPrompt.RequiresLineOfSight = false
+			catPrompt.ClickablePrompt = true
+			catPrompt.Enabled = true
 			catPrompt.Parent = catTrigger
 
 			catPrompt.Triggered:Connect(function(player: Player)
@@ -309,6 +320,8 @@ function BasilicaPortalService.Init()
 				catExitPrompt.HoldDuration = 0
 				catExitPrompt.MaxActivationDistance = 14
 				catExitPrompt.RequiresLineOfSight = false
+				catExitPrompt.ClickablePrompt = true
+				catExitPrompt.Enabled = true
 				catExitPrompt.Parent = catExit
 
 				catExitPrompt.Triggered:Connect(function(player: Player)
@@ -354,18 +367,32 @@ function BasilicaPortalService.Init()
 
 		local gateAnchor = chamber:FindFirstChild("MiniBossGatePromptAnchor") :: BasePart?
 		if not gateAnchor then
-			local rawGate = chamber:FindFirstChild("MiniBoss_LockedGate", true)
-			if rawGate and rawGate:IsA("BasePart") then
-				gateAnchor = rawGate
-			elseif rawGate then
-				gateAnchor = rawGate:FindFirstChildWhichIsA("BasePart", true)
+			local newAnchor = Instance.new("Part")
+			newAnchor.Name = "MiniBossGatePromptAnchor"
+			newAnchor.Transparency = 1
+			newAnchor.Anchored = true
+			newAnchor.CanCollide = false
+			newAnchor.CanQuery = false
+			newAnchor.Parent = chamber
+			gateAnchor = newAnchor
+		end
+		local tundaInsideCF = CFrame.lookAt(Vector3.new(3000.0, 208.5, 165.0), Vector3.new(3000.0, 208.5, 202.0))
+		local tundaOutsideCF = CFrame.lookAt(Vector3.new(3000.0, 211.0, 140.5), Vector3.new(3000.0, 211.0, 110.0))
+
+		-- Mantener la reja física SIEMPRE cerrada y sólida (solo pasan con teletransporte tras validar llave)
+		for _, desc in ipairs(chamber:GetDescendants()) do
+			if desc:IsA("BasePart") and string.find(desc.Name, "MiniBoss_LockedGate", 1, true) then
+				desc.Anchored = true
+				desc.CanCollide = true
 			end
 		end
-		local mbSpawn = (chamber:FindFirstChild("MiniBossSpawn") or chamber:FindFirstChild("MiniBossChamberSpawn")) :: BasePart?
-		if gateAnchor and mbSpawn then
-			-- Posicionar estrictamente en el lado exterior de la reja (Z=147.8) para jamás cruzarse con el lado interior
+
+		if gateAnchor then
+			gateAnchor.Anchored = true
+			gateAnchor.CanCollide = false
+			gateAnchor.Transparency = 1
 			gateAnchor.Size = Vector3.new(8, 8, 2)
-			gateAnchor.CFrame = CFrame.new(3000.0, 212.5, 147.8)
+			gateAnchor.CFrame = CFrame.new(3000.0, 212.5, 146.5)
 
 			local oldMb = gateAnchor:FindFirstChild("MiniBossGatePrompt")
 			if oldMb then
@@ -373,18 +400,20 @@ function BasilicaPortalService.Init()
 			end
 			local gatePrompt = Instance.new("ProximityPrompt")
 			gatePrompt.Name = "MiniBossGatePrompt"
-			gatePrompt.ObjectText = "Cámara Superior — La Tunda"
-			gatePrompt.ActionText = "Abrir con Llave de la Basílica"
+			gatePrompt.ObjectText = "Guarida de La Tunda"
+			gatePrompt.ActionText = "Subir"
 			gatePrompt.KeyboardKeyCode = Enum.KeyCode.E
 			gatePrompt.HoldDuration = 0
-			gatePrompt.MaxActivationDistance = 7
-			gatePrompt.RequiresLineOfSight = true
+			gatePrompt.MaxActivationDistance = 14
+			gatePrompt.RequiresLineOfSight = false
+			gatePrompt.ClickablePrompt = true
+			gatePrompt.Enabled = true
 			gatePrompt.Parent = gateAnchor
 
 			gatePrompt.Triggered:Connect(function(player: Player)
-				-- Si ya la desbloqueó permanentemente, permitir acceso libre sin volver a pedir llave
+				-- Si ya la desbloqueó permanentemente, teletransportar directamente adentro (la reja NO se abre)
 				if player:GetAttribute("UnlockedTundaChamber") == true then
-					chamber:SetAttribute("MiniBossDoorOpened", true)
+					teleportWithFade(player, tundaInsideCF, true, "GUARIDA DE LA TUNDA — TORRE DE LA LINTERNA", "Basilica")
 					return
 				end
 				if not hasLanternKey(player) then
@@ -395,9 +424,8 @@ function BasilicaPortalService.Init()
 					return
 				end
 
-				-- DESBLOQUEO PERMANENTE POR JUGADOR (guardado en DataStore)
+				-- DESBLOQUEO PERMANENTE POR JUGADOR (guardado en DataStore) + Teletransporte seguro
 				player:SetAttribute("UnlockedTundaChamber", true)
-				chamber:SetAttribute("MiniBossDoorOpened", true)
 				local api = game:GetService("ServerStorage"):FindFirstChild("PlayerDataAPI")
 				local getFn = api and api:FindFirstChild("GetData")
 				local commitFn = api and api:FindFirstChild("CommitData")
@@ -416,19 +444,32 @@ function BasilicaPortalService.Init()
 				end
 
 				Remotes.Get("VendorNotify"):FireClient(player, {
-					Text = "¡Cámara de La Tunda desbloqueada permanentemente! Puedes pasar libremente.",
+					Text = "¡Cámara de La Tunda desbloqueada permanentemente!",
 					Success = true,
 					Golden = true,
 				})
+				teleportWithFade(player, tundaInsideCF, true, "GUARIDA DE LA TUNDA — TORRE DE LA LINTERNA", "Basilica")
 			end)
 		end
 
 		local mbExitTrigger = chamber:FindFirstChild("MiniBossExitTrigger") :: BasePart?
+		if not mbExitTrigger then
+			local newExit = Instance.new("Part")
+			newExit.Name = "MiniBossExitTrigger"
+			newExit.Transparency = 1
+			newExit.Anchored = true
+			newExit.CanCollide = false
+			newExit.CanQuery = false
+			newExit.Parent = chamber
+			mbExitTrigger = newExit
+		end
 		local mbReturn = chamber:FindFirstChild("MiniBossBridgeReturn") :: BasePart?
-		if mbExitTrigger and mbReturn then
-			-- Lado estrictamente interior mirando hacia afuera (Z=157.5), distancia corta (7) y RequiresLineOfSight=true
+		if mbExitTrigger then
+			mbExitTrigger.Anchored = true
+			mbExitTrigger.CanCollide = false
+			mbExitTrigger.Transparency = 1
 			mbExitTrigger.Size = Vector3.new(8, 8, 2)
-			mbExitTrigger.CFrame = CFrame.new(3000.0, 212.5, 157.5)
+			mbExitTrigger.CFrame = CFrame.new(3000.0, 212.5, 158.5)
 
 			local oldMbExit = mbExitTrigger:FindFirstChild("MiniBossExitPrompt")
 			if oldMbExit then
@@ -436,21 +477,49 @@ function BasilicaPortalService.Init()
 			end
 			local mbExitPrompt = Instance.new("ProximityPrompt")
 			mbExitPrompt.Name = "MiniBossExitPrompt"
-			mbExitPrompt.ObjectText = "Torre de la Linterna"
-			mbExitPrompt.ActionText = "Salir al Puente de las Bóvedas"
+			mbExitPrompt.ObjectText = "Volver abajo (Puente)"
+			mbExitPrompt.ActionText = "Salir"
 			mbExitPrompt.KeyboardKeyCode = Enum.KeyCode.E
 			mbExitPrompt.HoldDuration = 0
-			mbExitPrompt.MaxActivationDistance = 7
-			mbExitPrompt.RequiresLineOfSight = true
+			mbExitPrompt.MaxActivationDistance = 14
+			mbExitPrompt.RequiresLineOfSight = false
+			mbExitPrompt.ClickablePrompt = true
+			mbExitPrompt.Enabled = true
 			mbExitPrompt.Parent = mbExitTrigger
 
 			mbExitPrompt.Triggered:Connect(function(player: Player)
-				teleportWithFade(player, mbReturn.CFrame, true, "PUENTE DE LAS BÓVEDAS — PISO 3", "Basilica")
+				local destCF = if mbReturn then CFrame.lookAt(mbReturn.Position + Vector3.new(0, 0.5, -2.0), mbReturn.Position + Vector3.new(0, 0.5, -30)) else tundaOutsideCF
+				teleportWithFade(player, destCF, true, "PUENTE DE LAS BÓVEDAS — PISO 3", "Basilica")
 			end)
 		end
 
 		startCandleFlicker(chamber)
-		print("[BasilicaPortalService] Todos los portales activos con SafeTeleport (Plaza <-> Basílica <-> Catacumbas + Linterna).")
+
+		-- Auditoría de Portales y Accesos en Output
+		local function auditLine(label: string, prompt: ProximityPrompt?, destOk: boolean)
+			local en = prompt ~= nil and prompt.Enabled
+			local losFalse = prompt ~= nil and (not prompt.RequiresLineOfSight)
+			local ok = en and losFalse and destOk
+			print(string.format(
+				"  %s | %s | %s | %s | UserId | %s",
+				label,
+				tostring(en),
+				tostring(losFalse),
+				tostring(destOk),
+				ok and "OK" or "ERROR"
+			))
+		end
+		print("------------------------------------------------------------------------------------")
+		print("[PortalAudit] Acceso | PromptActivo | LineOfSight(false) | DestinoValido | DebouncePorJugador | Estado")
+		print("------------------------------------------------------------------------------------")
+		auditLine("Plaza -> Basílica", extAnchor and extAnchor:FindFirstChild("BasilicaEnterPrompt") :: ProximityPrompt?, chamber:FindFirstChild("InteriorEntranceSpawn") ~= nil)
+		auditLine("Basílica -> Plaza", exitAnchor and exitAnchor:FindFirstChild("BasilicaExitPrompt") :: ProximityPrompt?, true)
+		auditLine("Basílica -> Catacumbas", catTrigger and catTrigger:FindFirstChild("CatacombsPrompt") :: ProximityPrompt?, (catChamber and catChamber:FindFirstChild("CatacombsEntranceSpawn")) ~= nil)
+		auditLine("Catacumbas -> Basílica", catChamber and catChamber:FindFirstChild("CatacombsExitPrompt", true) :: ProximityPrompt?, true)
+		auditLine("Subida a La Tunda", gateAnchor and gateAnchor:FindFirstChild("MiniBossGatePrompt") :: ProximityPrompt?, true)
+		auditLine("Salida de La Tunda", mbExitTrigger and mbExitTrigger:FindFirstChild("MiniBossExitPrompt") :: ProximityPrompt?, true)
+		print("------------------------------------------------------------------------------------")
+		print("[BasilicaPortalService] Todos los portales activos con SafeTeleport (Plaza <-> Basílica <-> Catacumbas + Guarida de La Tunda).")
 	end
 end
 

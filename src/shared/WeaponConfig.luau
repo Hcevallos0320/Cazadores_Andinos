@@ -90,9 +90,16 @@ WeaponConfig.RARITY_COLORS = {
 
 WeaponConfig.CELESTIAL_12 = {
 	RequiredHits = 12,
-	DecaySeconds = 5.0,
+	DecaySeconds = 10.0,
 	DurationSeconds = 12.0,
 	CooldownSeconds = 15.0,
+}
+
+WeaponConfig.CELESTIAL_30 = {
+	RequiredHits = 30,
+	DecaySeconds = 10.0,
+	DurationSeconds = 12.0,
+	CooldownSeconds = 18.0,
 }
 
 WeaponConfig.WEAPONS = {
@@ -432,7 +439,7 @@ WeaponConfig.WEAPONS = {
 		Rarity = "Legendary",
 		WeaponClass = "MediumSword",
 		IsRobux = true,
-		GamepassId = 0, -- Reemplazar con GamepassId real al publicar en Creator Hub
+		GamepassId = 2129622217, -- Espada Flamígera de San Miguel (Creator Hub Pass)
 		AcquireSource = "Robux",
 		Price = 13500,
 		MaterialCost = { Plata = 88, Constelacion = 5 },
@@ -481,7 +488,7 @@ WeaponConfig.WEAPONS = {
 		Rarity = "Legendary",
 		WeaponClass = "Spear",
 		IsRobux = true,
-		GamepassId = 0, -- Reemplazar con GamepassId real al publicar en Creator Hub
+		GamepassId = 2132972742, -- Lanza de la Virgen Apocalíptica (Creator Hub Pass)
 		AcquireSource = "Robux",
 		Price = 15000,
 		MaterialCost = { Plata = 95, Constelacion = 6 },

@@ -29,6 +29,7 @@ local ShowcaseService = require(script.Parent:WaitForChild("Services"):WaitForCh
 local MonetizationService = require(script.Parent:WaitForChild("Services"):WaitForChild("MonetizationService"))
 local ChestAndTempleService = require(script.Parent:WaitForChild("Services"):WaitForChild("ChestAndTempleService"))
 local SupayTempleBossService = require(script.Parent:WaitForChild("Services"):WaitForChild("SupayTempleBossService"))
+local DailyRouletteService = require(script.Parent:WaitForChild("Services"):WaitForChild("DailyRouletteService"))
 
 print("=== [Cazadores Andinos] Iniciando Escena Base Blindada ===")
 
@@ -68,6 +69,7 @@ safeRun("EnemyService.SpawnInteriorDemons", EnemyService.SpawnInteriorDemons)
 safeRun("EnemyService.SpawnCatacombsDemons", EnemyService.SpawnCatacombsDemons)
 safeRun("EnemyService.SpawnCityDemons", EnemyService.SpawnCityDemons)
 safeRun("EnemyService.SpawnHiddenCityDemons", EnemyService.SpawnHiddenCityDemons)
+safeRun("EnemyService.SpawnRiverAndCaveDemons", EnemyService.SpawnRiverAndCaveDemons)
 safeRun("ChestAndTempleService.Init", ChestAndTempleService.Init)
 safeRun("SupayTempleBossService.Init", SupayTempleBossService.Init)
 safeRun("BossService.Init", BossService.Init)
@@ -79,6 +81,7 @@ safeRun("IncaGuardianService.Init", IncaGuardianService.Init)
 safeRun("ChimborazoGuardianService.Init", ChimborazoGuardianService.Init)
 safeRun("QuestService.Init", QuestService.Init)
 safeRun("MonetizationService.Init", MonetizationService.Init)
+safeRun("DailyRouletteService.Init", DailyRouletteService.Init)
 safeRun("ShowcaseService.Init", ShowcaseService.Init)
 safeRun("ArmorService.Init", ArmorService.Init)
 safeRun("DoorDialogueService.Init", DoorDialogueService.Init)
@@ -97,6 +100,7 @@ local function onPlayerAdded(player: Player)
 		if not player.Parent then
 			return
 		end
+		DailyRouletteService.SyncPlayerAttribute(player)
 		if player.Character then
 			CombatService.ApplyEquippedLoadout(player)
 			VendorService.RestoreSavedPotions(player)

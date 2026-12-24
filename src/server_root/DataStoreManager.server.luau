@@ -71,6 +71,10 @@ local DEFAULT_DATA: { [string]: any } = {
 		ActiveDailyId = "",
 		Progress = 0,
 	},
+	LoginRoulette = {
+		DaysClaimed = 0,
+		LastClaimTime = 0,
+	},
 	RedeemedCodes = {},
 	ProcessedPurchaseIds = {},
 	OpenedChests = {},

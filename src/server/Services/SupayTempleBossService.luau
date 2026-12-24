@@ -22,6 +22,7 @@ local Workspace = game:GetService("Workspace")
 local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local CombatService = require(script.Parent.Parent:WaitForChild("CombatService"))
+local BossAdaptiveAI = require(script.Parent:WaitForChild("BossAdaptiveAI"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 local ProgressionService = require(script.Parent:WaitForChild("ProgressionService"))
 local ArmorService = require(script.Parent:WaitForChild("ArmorService"))
@@ -75,6 +76,18 @@ local floorY = 200.0
 local homeCF = CFrame.new(8000, 205.75, 0)
 local emptySince: number? = nil
 local combatParticipants: { [Player]: boolean } = {}
+local supayAdaptive = BossAdaptiveAI.NewTracker()
+local isAttacking = false
+local attackStartedAt = 0.0
+
+local function clampPosToArena(pos: Vector3, zone: BasePart): Vector3
+	local rel = zone.CFrame:PointToObjectSpace(pos)
+	local half = zone.Size * 0.5
+	local margin = 5.0
+	local cx = math.clamp(rel.X, -half.X + margin, half.X - margin)
+	local cz = math.clamp(rel.Z, -half.Z + margin, half.Z - margin)
+	return zone.CFrame:PointToWorldSpace(Vector3.new(cx, rel.Y, cz))
+end
 
 local function getMainTemple(): Model?
 	local dedicated = Workspace:FindFirstChild("SupayTempleChamber")
@@ -93,6 +106,19 @@ local function isPointInPart(pos: Vector3, zone: BasePart): boolean
 	return math.abs(rel.X) <= half.X and math.abs(rel.Y) <= (half.Y + 14) and math.abs(rel.Z) <= half.Z
 end
 
+local function isIgnoredByDevNoAggro(plr: Player, char: Model?): boolean
+	if plr:GetAttribute("DevForceBossAggro") == true then
+		return false
+	end
+	if plr:GetAttribute("DevNoAggro") == true then
+		return true
+	end
+	if char and char:GetAttribute("DevNoAggro") == true then
+		return true
+	end
+	return false
+end
+
 local function getPlayersInArena(zone: BasePart): { Player }
 	local seen: { [Player]: boolean } = {}
 	local list: { Player } = {}
@@ -101,7 +127,7 @@ local function getPlayersInArena(zone: BasePart): { Player }
 	op.FilterType = Enum.RaycastFilterType.Include
 	local chars: { Instance } = {}
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr.Character then
+		if plr.Character and not isIgnoredByDevNoAggro(plr, plr.Character) then
 			table.insert(chars, plr.Character)
 		end
 	end
@@ -110,7 +136,7 @@ local function getPlayersInArena(zone: BasePart): { Player }
 		for _, part in ipairs(Workspace:GetPartsInPart(zone, op)) do
 			local model = part:FindFirstAncestorOfClass("Model")
 			local plr = if model then Players:GetPlayerFromCharacter(model) else nil
-			if plr and not seen[plr] then
+			if plr and not seen[plr] and not isIgnoredByDevNoAggro(plr, model) then
 				local hum = model and model:FindFirstChildOfClass("Humanoid")
 				if hum and hum.Health > 0 then
 					seen[plr] = true
@@ -122,7 +148,7 @@ local function getPlayersInArena(zone: BasePart): { Player }
 
 	-- Respaldo por volumen exacto de la zona (por si el personaje está pegado al techo/esquina)
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if not seen[plr] then
+		if not seen[plr] and not isIgnoredByDevNoAggro(plr, plr.Character) then
 			local ch = plr.Character
 			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
 			local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -1014,6 +1040,9 @@ local function spawnChainedSupay(mt: Model, zone: BasePart)
 	activeHum = hum
 	currentState = "Chained"
 	emptySince = nil
+	isAttacking = false
+	attackStartedAt = 0.0
+	supayAdaptive = BossAdaptiveAI.NewTracker()
 	setPose("Chained")
 	table.clear(combatParticipants)
 	setDoorBarrier(mt, false)
@@ -1091,10 +1120,14 @@ local function runChainBreakCutscene(mt: Model, zone: BasePart)
 		end
 	end
 
-	if activeRoot and activeBoss then
+	if activeRoot and activeBoss and activeHum then
 		activeRoot.Anchored = false
+		activeHum.PlatformStand = false
+		activeHum.Sit = false
+		activeHum.AutoRotate = true
 		activeBoss:SetAttribute("BossState", "Combat")
 		currentState = "Combat"
+		isAttacking = false
 		setPose("Dance")
 	end
 end
@@ -1147,19 +1180,34 @@ local function runArenaLoop()
 	local attackCycle = 0
 	local strafeDir = 1
 	local nextHopAt = 0
+	local lastWatchdogAt = os.clock()
+	local lastWatchdogPos = Vector3.zero
+	local lastTickAt = os.clock()
 
 	while true do
 		task.wait(0.16)
+		local tickNow = os.clock()
+		local dt = math.clamp(tickNow - lastTickAt, 0.05, 0.5)
+		lastTickAt = tickNow
+
 		if currentState == "Chained" then
 			local inside = getPlayersInArena(zone)
 			if #inside > 0 then
 				runChainBreakCutscene(mt, zone)
-				nextAttackTime = os.clock() + 1.0
-				nextHopAt = os.clock() + 0.8
+				nextAttackTime = os.clock() + 0.9
+				nextHopAt = os.clock() + 0.4
+				lastWatchdogAt = os.clock()
+				lastWatchdogPos = if activeRoot then activeRoot.Position else Vector3.zero
 			end
 		elseif currentState == "Combat" then
 			if isTransitioning then
 				continue
+			end
+
+			-- Watchdog de seguridad de bandera isAttacking (> 3.5s)
+			if isAttacking and (tickNow - attackStartedAt) > 3.5 then
+				isAttacking = false
+				setPose("Dance")
 			end
 
 			if not activeBoss or not activeRoot or not activeHum or activeHum.Health <= 0 then
@@ -1242,13 +1290,55 @@ local function runArenaLoop()
 			local root = activeRoot
 			local hum = activeHum
 
-			local flatTarget = Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z)
-			if (flatTarget - root.Position).Magnitude > 0.5 then
-				root.CFrame = root.CFrame:Lerp(CFrame.lookAt(root.Position, flatTarget), 0.35)
+			-- Garantizar que Supay nunca quede anclado, sentado o en PlatformStand durante el combate
+			if root.Anchored then root.Anchored = false end
+			if hum.PlatformStand then hum.PlatformStand = false end
+			if hum.Sit then hum.Sit = false end
+
+			-- IA Adaptativa: escalado multijugador (+35% HP por jugador extra), anti-kiting (+20% vel) y aura Fase II
+			BossAdaptiveAI.ApplyMultiplayerScaling(supayAdaptive, boss, hum, totalPoolHP, #inside)
+			if isP2 then
+				BossAdaptiveAI.ActivateRageAura(supayAdaptive, boss, Color3.fromRGB(255, 58, 28))
+			end
+			local isKiting, kiteSpeedMult = BossAdaptiveAI.UpdateKiting(supayAdaptive, bestDist, dt)
+			local desiredSpeed = (if isP2 then phase2WalkSpeed else baseWalkSpeed) * kiteSpeedMult
+			hum.WalkSpeed = desiredSpeed
+
+			-- Watchdog anti-atasco cada 1.5s: si cambió < 1.2 studs estando a > 10 studs, reinicia MoveTo y embiste
+			if not isAttacking and (now - lastWatchdogAt) >= 1.5 then
+				local movedDist = (root.Position - lastWatchdogPos).Magnitude
+				lastWatchdogAt = now
+				lastWatchdogPos = root.Position
+				if movedDist < 1.2 and bestDist > 10.0 then
+					local dest = clampPosToArena(targetRoot.Position, zone)
+					hum:MoveTo(dest)
+					local dir = Vector3.new(dest.X - root.Position.X, 0, dest.Z - root.Position.Z)
+					if dir.Magnitude > 0.2 then
+						root.AssemblyLinearVelocity = dir.Unit * (desiredSpeed * 1.45) + Vector3.new(0, 6, 0)
+					end
+				end
 			end
 
-			if now >= nextAttackTime and bestDist <= 34 then
-				attackCycle = (attackCycle % 4) + 1
+			if now >= nextAttackTime and bestDist <= 38 then
+				local decision = BossAdaptiveAI.EvaluateAttack(boss, isP2)
+				cdScale = cdScale * decision.CooldownMult
+				if decision.ForceUnblockable then
+					unblockable = true
+				end
+				isAttacking = true
+				attackStartedAt = now
+				if isKiting and bestDist > 20 then
+					attackCycle = 2 -- Priorizar Salto Meteórico / Embestida contra kiting
+				elseif decision.ForceUnblockable then
+					attackCycle = if math.random() < 0.5 then 2 else 4
+				else
+					attackCycle = (attackCycle % 4) + 1
+				end
+
+				local flatTarget = Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z)
+				if (flatTarget - root.Position).Magnitude > 0.5 then
+					root.CFrame = CFrame.lookAt(root.Position, flatTarget)
+				end
 
 				if attackCycle == 1 and bestDist <= 20 then
 					-- ATAQUE 1: Combo Colonial Odolwa (Fase I: Amarillo Parryable | Fase II: Rojo IMBLOQUEABLE + 3er Tajo Cruzado con Onda de Fuego)
@@ -1429,18 +1519,29 @@ local function runArenaLoop()
 					end
 					task.wait(0.45)
 					setPose("Dance")
+					isAttacking = false
 					nextAttackTime = os.clock() + (2.9 * cdScale)
 				end
+				isAttacking = false
 			else
-				-- Movimiento de Danza Lateral Chamánica (saltos cortos rodeando al jugador estilo Odolwa)
-				if bestDist > 16 then
-					hum:MoveTo(targetRoot.Position)
+				-- Desplazamiento activo por toda la arena (NUNCA quedarse quieto bailando)
+				if bestDist > 11.5 then
+					local chasePos = clampPosToArena(targetRoot.Position, zone)
+					hum:MoveTo(chasePos)
 				elseif now >= nextHopAt then
+					-- Rodeo / strafe lateral agresivo de 14–22 studs respetando límites de BossArenaZone
 					nextHopAt = now + (if isP2 then 0.85 else 1.15)
 					strafeDir = if math.random() < 0.5 then -strafeDir else strafeDir
-					local side = root.CFrame.RightVector * strafeDir
-					hum:MoveTo(root.Position + side * 12)
-					root.AssemblyLinearVelocity = side * (if isP2 then 24 else 18) + Vector3.new(0, 14, 0)
+					local toPlayer = Vector3.new(targetRoot.Position.X - root.Position.X, 0, targetRoot.Position.Z - root.Position.Z)
+					local fwd = if toPlayer.Magnitude > 0.2 then toPlayer.Unit else root.CFrame.LookVector
+					local side = Vector3.new(-fwd.Z, 0, fwd.X) * strafeDir
+					local strafeDist = math.random(14, 22)
+					local strafeDest = clampPosToArena(root.Position + side * strafeDist + fwd * 4.0, zone)
+					hum:MoveTo(strafeDest)
+					local moveDir = Vector3.new(strafeDest.X - root.Position.X, 0, strafeDest.Z - root.Position.Z)
+					if moveDir.Magnitude > 0.5 then
+						root.AssemblyLinearVelocity = moveDir.Unit * (desiredSpeed * 1.15) + Vector3.new(0, 6, 0)
+					end
 				end
 			end
 		end

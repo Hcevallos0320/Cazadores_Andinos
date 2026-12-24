@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local RobuxShopConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("RobuxShopConfig"))
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+local CombatService = require(script.Parent.Parent:WaitForChild("CombatService"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 local PlayerDataService = require(script.Parent:WaitForChild("PlayerDataService"))
 
@@ -31,6 +32,34 @@ local function getOrCreateRemoteFn(name: string): RemoteFunction
 	return rf
 end
 
+local function grantRobuxWeapon(player: Player, rw: RobuxShopConfig.RobuxWeaponDef, autoEquip: boolean, notifyPlayer: boolean): boolean
+	if not player or not player.Parent then
+		return false
+	end
+	local alreadyOwned = PlayerDataService.OwnsWeapon(player, rw.WeaponId)
+	if not alreadyOwned then
+		PlayerDataService.GrantWeapon(player, rw.WeaponId, autoEquip)
+	elseif autoEquip then
+		PlayerDataService.EquipWeapon(player, rw.WeaponId)
+	end
+	if autoEquip then
+		pcall(function()
+			CombatService.ApplyEquippedLoadout(player)
+		end)
+	end
+	PlayerDataService.SyncUI(player)
+	task.spawn(PlayerDataService.ForceSave, player)
+
+	if notifyPlayer then
+		Remotes.Get("VendorNotify"):FireClient(player, {
+			Text = "¡Arma desbloqueada permanentemente: " .. rw.DisplayName .. "! Lista en tu Inventario [B] y Forja.",
+			Success = true,
+			Golden = true,
+		})
+	end
+	return true
+end
+
 local function refreshPlayerGamePasses(player: Player)
 	if not player or not player.Parent then
 		return
@@ -46,6 +75,18 @@ local function refreshPlayerGamePasses(player: Player)
 			end
 		end
 		player:SetAttribute(gp.AttributeKey, owned)
+	end
+
+	-- Verificar GamePasses de armas en RobuxWeapons y entregarlas si faltan en DataStore
+	for _, rw in ipairs(RobuxShopConfig.RobuxWeapons) do
+		if rw.PurchaseType == "GamePass" and rw.AssetId > 0 and player.UserId > 0 then
+			local ok, res = pcall(function()
+				return MarketplaceService:UserOwnsGamePassAsync(player.UserId, rw.AssetId)
+			end)
+			if ok and res == true and not PlayerDataService.OwnsWeapon(player, rw.WeaponId) then
+				grantRobuxWeapon(player, rw, false, false)
+			end
+		end
 	end
 end
 
@@ -140,9 +181,25 @@ local function handleProcessReceipt(receiptInfo: { [string]: any }): Enum.Produc
 	end
 
 	local prod = RobuxShopConfig.GetProductByAssetId(productId)
-	if not prod then
+	local robuxWeapon = if not prod then RobuxShopConfig.GetRobuxWeaponByAssetId(productId, "DevProduct") else nil
+	if not prod and not robuxWeapon then
 		warn("[MonetizationService] ProductId no registrado en RobuxShopConfig:", productId)
 		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+
+	if robuxWeapon then
+		local okW, errW = pcall(function()
+			if purchaseId ~= "" then
+				data.ProcessedPurchaseIds[purchaseId] = true
+				PlayerDataService.CommitData(player, data)
+			end
+			grantRobuxWeapon(player, robuxWeapon, true, true)
+		end)
+		if not okW then
+			warn("[MonetizationService] Error entregando arma por DevProduct:", tostring(errW))
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+		return Enum.ProductPurchaseDecision.PurchaseGranted
 	end
 
 	local ok, err = pcall(function()
@@ -198,6 +255,12 @@ function MonetizationService.Init()
 				Success = true,
 				Golden = true,
 			})
+			return
+		end
+
+		local rw = RobuxShopConfig.GetRobuxWeaponByAssetId(gamePassId, "GamePass")
+		if rw then
+			grantRobuxWeapon(player, rw, true, true)
 		end
 	end)
 
@@ -208,7 +271,8 @@ function MonetizationService.Init()
 		task.spawn(refreshPlayerGamePasses, p)
 	end
 
-	print("[MonetizationService] Tienda Robux (ProcessReceipt idempotente + Gamepasses + Códigos Promo) activa.")
+	RobuxShopConfig.LogAuditStatus()
+	print("[MonetizationService] Tienda Robux (ProcessReceipt idempotente + Gamepasses + 3 Armas R$ + Códigos Promo) activa.")
 end
 
 return MonetizationService

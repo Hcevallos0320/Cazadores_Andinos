@@ -13,11 +13,13 @@ local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("R
 local CombatBalanceConfig = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("CombatBalanceConfig"))
 local OverheadHealthBar = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("OverheadHealthBar"))
 local CombatService = require(script.Parent.Parent:WaitForChild("CombatService"))
+local BossAdaptiveAI = require(script.Parent:WaitForChild("BossAdaptiveAI"))
 local GameLoop = require(script.Parent.Parent:WaitForChild("GameLoop"))
 local ProgressionService = require(script.Parent:WaitForChild("ProgressionService"))
 local EnemyRewardService = require(script.Parent:WaitForChild("EnemyRewardService"))
 
 local BossService = {}
+local adaptiveTracker = BossAdaptiveAI.NewTracker()
 
 local BOSS_STATS = CombatBalanceConfig.ComputeEnemyStats("JefeCatacumbas", 25)
 local BOSS_NAME = BOSS_STATS.Profile.DisplayName
@@ -151,6 +153,11 @@ local function findPlayerInArenaZone(zone: BasePart, refOrigin: Vector3): (Playe
 	local bestDist = math.huge
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local ch = plr.Character
+		if (plr:GetAttribute("DevNoAggro") == true or (ch and ch:GetAttribute("DevNoAggro") == true))
+			and plr:GetAttribute("DevForceBossAggro") ~= true
+		then
+			continue
+		end
 		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
 		local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if hum and r and hum.Health > 0 and isPointInZone(r.Position, zone) then
@@ -845,14 +852,20 @@ local function flashParryWindow(boss: BossRig, attackKind: ("Parryable" | "Heavy
 	end
 end
 
-local function chooseNextAttack(boss: BossRig, targetRoot: BasePart, dist: number)
+local function chooseNextAttack(boss: BossRig, targetRoot: BasePart, dist: number, isKiting: boolean?)
 	local now = os.clock()
-	local cdMult = if boss.Phase == 2 then 0.78 else 1.0
+	local isRage = (boss.Phase == 2)
+	local decision = BossAdaptiveAI.EvaluateAttack(boss.Model, isRage)
+	local cdMult = decision.CooldownMult
 
 	local chosen: AttackKind
-	if dist <= 23.0 then
+	if decision.ForceUnblockable then
+		chosen = if dist <= 23.0 then "VerticalSlam" else "AbyssPillars"
+	elseif isKiting and dist > 20.0 then
+		chosen = if math.random() < 0.72 then "RangedPunish" else "AbyssPillars"
+	elseif dist <= 23.0 then
 		local r = math.random()
-		if r < 0.48 then
+		if r < 0.48 or decision.ShouldChainRedFollowup then
 			chosen = "ColossalCombo" -- Barrido 180° (Parryable) -> Aplastamiento Vertical (Rojo Imbloqueable)
 		elseif r < 0.76 then
 			chosen = "ColossalSweep"
@@ -868,9 +881,10 @@ local function chooseNextAttack(boss: BossRig, targetRoot: BasePart, dist: numbe
 
 	if chosen == "ColossalCombo" then
 		boss.AttackDuration = 2.55
-		-- Golpe 1: Windup 0.55s Amarillo/Blanco Parryable -> Barrido 180°
-		flashParryWindow(boss, "Parryable", 0.55)
-		task.delay(0.55, function()
+		local w1 = math.max(0.38, 0.55 + decision.WindupDelta)
+		-- Golpe 1: Windup Amarillo/Blanco Parryable -> Barrido 180°
+		flashParryWindow(boss, "Parryable", w1)
+		task.delay(w1, function()
 			if not activeBoss or activeBoss.State ~= "Combat" then return end
 			local stun = activeBoss.Model:GetAttribute("StunUntil")
 			if type(stun) == "number" and os.clock() < stun then return end
@@ -1072,12 +1086,30 @@ local function stepBoss(dt: number)
 	end
 	local targetPlr, targetRoot, dist = findPlayerInArenaZone(boss.ArenaZone, boss.CombatStartCF.Position)
 	if not targetPlr or not targetRoot then
+		adaptiveTracker = BossAdaptiveAI.NewTracker()
 		resetBossToThrone(boss)
 		return
 	end
 	boss.LastTarget = targetPlr
 
+	local playersInRoom = 0
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local ch = plr.Character
+		local h = ch and ch:FindFirstChildOfClass("Humanoid")
+		local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if h and r and h.Health > 0 and isPointInZone(r.Position, boss.ArenaZone) then
+			playersInRoom += 1
+		end
+	end
+	BossAdaptiveAI.ApplyMultiplayerScaling(adaptiveTracker, boss.Model, boss.Humanoid, MAX_HP, playersInRoom)
+	if boss.Phase == 2 then
+		BossAdaptiveAI.ActivateRageAura(adaptiveTracker, boss.Model, Color3.fromRGB(255, 130, 32))
+	end
+
 	local distToPlayer = (targetRoot.Position - boss.Root.Position).Magnitude
+	local isKiting, kiteSpeedMult = BossAdaptiveAI.UpdateKiting(adaptiveTracker, distToPlayer, dt)
+	local baseChase = if boss.Phase == 2 then WALK_SPEED_P2 else WALK_SPEED_P1
+	boss.Humanoid.WalkSpeed = baseChase * kiteSpeedMult
 	local stunUntil = boss.Model:GetAttribute("StunUntil")
 	local isStunned = type(stunUntil) == "number" and now < stunUntil
 
@@ -1103,7 +1135,7 @@ local function stepBoss(dt: number)
 			boss.Humanoid:MoveTo(boss.Root.Position)
 		end
 		if now >= boss.NextAttackTime then
-			local okAtk, errAtk = pcall(chooseNextAttack, boss, targetRoot, distToPlayer)
+			local okAtk, errAtk = pcall(chooseNextAttack, boss, targetRoot, distToPlayer, isKiting)
 			if not okAtk then
 				boss.Attack = "None"
 				boss.NextAttackTime = now + 1.0

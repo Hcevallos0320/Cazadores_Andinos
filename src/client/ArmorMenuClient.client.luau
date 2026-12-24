@@ -25,7 +25,10 @@ local selectedId = ArmorCatalog.List[1].Id
 local gui = Instance.new("ScreenGui")
 gui.Name = "ArmorMenuHUD"
 gui.ResetOnSpawn = false
-gui.IgnoreGuiInset = true
+gui.IgnoreGuiInset = false
+pcall(function()
+	gui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+end)
 gui.DisplayOrder = 14
 gui.Parent = playerGui
 
@@ -34,7 +37,8 @@ local modal = Instance.new("Frame")
 modal.Name = "ArmorModal"
 modal.AnchorPoint = Vector2.new(0.5, 0.5)
 modal.Size = UDim2.new(0, 790, 0, 480)
-modal.Position = UDim2.new(0.5, 0, 0.5, 0)
+modal.Position = UDim2.new(0.5, 0, 0.53, 0)
+modal.Active = true
 modal.BackgroundColor3 = Color3.fromRGB(15, 13, 18)
 modal.BackgroundTransparency = 0.04
 modal.BorderSizePixel = 0
@@ -50,26 +54,39 @@ modalStroke.Thickness = 1.8
 modalStroke.Parent = modal
 
 local header = Instance.new("TextLabel")
-header.Size = UDim2.new(1, -90, 0, 36)
+header.Size = UDim2.new(1, -96, 0, 36)
 header.Position = UDim2.new(0, 22, 0, 12)
 header.BackgroundTransparency = 1
 header.TextXAlignment = Enum.TextXAlignment.Left
 header.Font = Enum.Font.Antique
-header.TextSize = 28
+header.TextScaled = true
 header.TextColor3 = Color3.fromRGB(245, 222, 175)
 header.Text = "VESTIDURAS Y RELIQUIAS DEL CAZADOR"
 header.Parent = modal
+local hdrLim = Instance.new("UITextSizeConstraint")
+hdrLim.MinTextSize = 14
+hdrLim.MaxTextSize = 26
+hdrLim.Parent = header
 
 local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0, 34, 0, 34)
-closeBtn.Position = UDim2.new(1, -48, 0, 13)
-closeBtn.BackgroundColor3 = Color3.fromRGB(68, 22, 26)
-closeBtn.Font = Enum.Font.GothamBold
-closeBtn.TextSize = 16
-closeBtn.TextColor3 = Color3.fromRGB(255, 230, 220)
+closeBtn.Name = "CloseBtn"
+closeBtn.Size = UDim2.new(0, 42, 0, 42)
+closeBtn.Position = UDim2.new(1, -50, 0, 8)
+closeBtn.BackgroundColor3 = Color3.fromRGB(205, 35, 35)
+closeBtn.BorderSizePixel = 0
+closeBtn.Font = Enum.Font.FredokaOne
+closeBtn.TextSize = 22
+closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 closeBtn.Text = "X"
+closeBtn.Active = true
+closeBtn.Modal = true
+closeBtn.ZIndex = 10
 closeBtn.Parent = modal
-Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 7)
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
+local closeStroke = Instance.new("UIStroke")
+closeStroke.Color = Color3.fromRGB(220, 175, 78)
+closeStroke.Thickness = 1.6
+closeStroke.Parent = closeBtn
 
 -- Pestañas: COMUNES (6) | PREMIUM R$ (3)
 local tabCommon = Instance.new("TextButton")
@@ -97,6 +114,8 @@ listFrame.Position = UDim2.new(0, 22, 0, 98)
 listFrame.BackgroundColor3 = Color3.fromRGB(22, 19, 26)
 listFrame.BorderSizePixel = 0
 listFrame.ScrollBarThickness = 5
+listFrame.ScrollingDirection = Enum.ScrollingDirection.Y
+listFrame.ScrollingEnabled = true
 listFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
 listFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
 listFrame.Parent = modal
@@ -146,20 +165,29 @@ detName.Position = UDim2.new(0, 190, 0, 14)
 detName.BackgroundTransparency = 1
 detName.TextXAlignment = Enum.TextXAlignment.Left
 detName.TextWrapped = true
+detName.TextScaled = true
 detName.Font = Enum.Font.Antique
-detName.TextSize = 23
 detName.TextColor3 = Color3.fromRGB(250, 232, 195)
 detName.Parent = detailFrame
+local detNameLim = Instance.new("UITextSizeConstraint")
+detNameLim.MinTextSize = 13
+detNameLim.MaxTextSize = 22
+detNameLim.Parent = detName
 
 local detEra = Instance.new("TextLabel")
-detEra.Size = UDim2.new(1, -198, 0, 20)
+detEra.Size = UDim2.new(1, -198, 0, 22)
 detEra.Position = UDim2.new(0, 190, 0, 60)
 detEra.BackgroundTransparency = 1
 detEra.TextXAlignment = Enum.TextXAlignment.Left
+detEra.TextWrapped = true
+detEra.TextScaled = true
 detEra.Font = Enum.Font.GothamBold
-detEra.TextSize = 11
 detEra.TextColor3 = Color3.fromRGB(215, 165, 78)
 detEra.Parent = detailFrame
+local detEraLim = Instance.new("UITextSizeConstraint")
+detEraLim.MinTextSize = 10
+detEraLim.MaxTextSize = 13
+detEraLim.Parent = detEra
 
 local detLore = Instance.new("TextLabel")
 detLore.Size = UDim2.new(1, -198, 0, 56)
@@ -297,16 +325,27 @@ local function refreshUI()
 
 		local row = Instance.new("TextButton")
 		row.LayoutOrder = def.Order
-		row.Size = UDim2.new(1, 0, 0, 48)
+		row.Size = UDim2.new(1, 0, 0, 50)
 		row.BackgroundColor3 = if isSel then Color3.fromRGB(58, 38, 42) else Color3.fromRGB(30, 26, 36)
 		row.TextXAlignment = Enum.TextXAlignment.Left
 		row.Font = Enum.Font.GothamBold
-		row.TextSize = 12
+		row.TextScaled = true
+		row.TextWrapped = true
 		row.TextColor3 = if def.Tier == "Premium" then Color3.fromRGB(255, 215, 110) else Color3.fromRGB(235, 226, 210)
 		local statusTag = if isEq then " [EQUIPADA]" elseif isOwned then " [LISTA]" else ""
-		row.Text = "  " .. def.Name .. statusTag
+		row.Text = def.Name .. statusTag
 		row.Parent = listFrame
 		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7)
+		local rowPad = Instance.new("UIPadding")
+		rowPad.PaddingLeft = UDim.new(0, 10)
+		rowPad.PaddingRight = UDim.new(0, 10)
+		rowPad.PaddingTop = UDim.new(0, 4)
+		rowPad.PaddingBottom = UDim.new(0, 4)
+		rowPad.Parent = row
+		local rowTextLim = Instance.new("UITextSizeConstraint")
+		rowTextLim.MinTextSize = 11
+		rowTextLim.MaxTextSize = 15
+		rowTextLim.Parent = row
 
 		if isSel then
 			local st = Instance.new("UIStroke")
@@ -315,7 +354,7 @@ local function refreshUI()
 			st.Parent = row
 		end
 
-		row.MouseButton1Click:Connect(function()
+		row.Activated:Connect(function()
 			selectedId = def.Id
 			refreshUI()
 		end)
@@ -447,7 +486,7 @@ end
 player:GetAttributeChangedSignal("ActiveMenuPanel"):Connect(syncFromAttribute)
 syncFromAttribute()
 
-closeBtn.MouseButton1Click:Connect(function()
+closeBtn.Activated:Connect(function()
 	player:SetAttribute("ActiveMenuPanel", "")
 end)
 

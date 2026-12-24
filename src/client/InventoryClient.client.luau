@@ -35,7 +35,10 @@ local function getModalsGui(): ScreenGui
 	local mg = Instance.new("ScreenGui")
 	mg.Name = "CazadoresModals"
 	mg.ResetOnSpawn = false
-	mg.IgnoreGuiInset = true
+	mg.IgnoreGuiInset = false
+	pcall(function()
+		mg.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+	end)
 	mg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	mg.DisplayOrder = 10
 	mg.Parent = playerGui
@@ -765,7 +768,8 @@ local panel = Instance.new("Frame")
 panel.Name = "InventoryPanel"
 panel.AnchorPoint = Vector2.new(0.5, 0.5)
 panel.Size = UDim2.fromScale(0.70, 0.76)
-panel.Position = UDim2.fromScale(0.5, 0.5)
+panel.Position = UDim2.new(0.5, 0, 0.53, 0)
+panel.Active = true
 panel.BackgroundColor3 = Color3.fromRGB(18, 17, 24)
 panel.BackgroundTransparency = 0.02
 panel.BorderSizePixel = 0

@@ -29,7 +29,10 @@ local function getModalsGui(): ScreenGui
 	local mg = Instance.new("ScreenGui")
 	mg.Name = "CazadoresModals"
 	mg.ResetOnSpawn = false
-	mg.IgnoreGuiInset = true
+	mg.IgnoreGuiInset = false
+	pcall(function()
+		mg.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+	end)
 	mg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	mg.DisplayOrder = 10
 	mg.Parent = playerGui
@@ -180,7 +183,8 @@ local modal = Instance.new("Frame")
 modal.Name = "CharacterStatsModal"
 modal.AnchorPoint = Vector2.new(0.5, 0.5)
 modal.Size = UDim2.fromScale(0.68, 0.74)
-modal.Position = UDim2.fromScale(0.5, 0.5)
+modal.Position = UDim2.new(0.5, 0, 0.53, 0)
+modal.Active = true
 modal.BackgroundColor3 = Color3.fromRGB(18, 17, 24)
 modal.BackgroundTransparency = 0.02
 modal.BorderSizePixel = 0

@@ -178,13 +178,30 @@ local function setupTempleMonumentalDoor()
 	local entrySpawn = chamber and chamber:FindFirstChild("PlayerEntrySpawn") :: BasePart?
 	local exitPrompt = chamber and chamber:FindFirstChild("TempleExitPrompt", true) :: ProximityPrompt?
 
+	local templeDebounce: { [number]: number } = {}
+	Players.PlayerRemoving:Connect(function(plr: Player)
+		templeDebounce[plr.UserId] = nil
+	end)
+
+	local doorPromptRef: ProximityPrompt? = nil
 	if doorModel and entrySpawn then
 		local anchor = doorModel:FindFirstChild("DoorPromptAnchor")
 		local prompt = anchor and anchor:FindFirstChild("TempleDoorPrompt") :: ProximityPrompt?
 		if prompt then
+			doorPromptRef = prompt
+			prompt.Enabled = true
+			prompt.RequiresLineOfSight = false
+			prompt.MaxActivationDistance = 12
+			prompt.HoldDuration = 0
+			prompt.ClickablePrompt = true
 			prompt.ActionText = "Entrar al Santuario de Supay"
 			prompt.ObjectText = "Templo Dorado (Nvl 45)"
 			prompt.Triggered:Connect(function(player: Player)
+				local now = os.clock()
+				if now - (templeDebounce[player.UserId] or 0) < 1.2 then
+					return
+				end
+				templeDebounce[player.UserId] = now
 				local ch = player.Character
 				local hrp = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
 				if not hrp then return end
@@ -198,8 +215,18 @@ local function setupTempleMonumentalDoor()
 	end
 
 	if exitPrompt then
+		exitPrompt.Enabled = true
+		exitPrompt.RequiresLineOfSight = false
+		exitPrompt.MaxActivationDistance = 12
+		exitPrompt.HoldDuration = 0
+		exitPrompt.ClickablePrompt = true
 		local outsideCF = CFrame.lookAt(Vector3.new(-1024, -109, 114), Vector3.new(-1024, -109, 60))
 		exitPrompt.Triggered:Connect(function(player: Player)
+			local now = os.clock()
+			if now - (templeDebounce[player.UserId] or 0) < 1.2 then
+				return
+			end
+			templeDebounce[player.UserId] = now
 			local ch = player.Character
 			local hrp = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
 			if not hrp then return end
@@ -207,6 +234,19 @@ local function setupTempleMonumentalDoor()
 		end)
 	end
 
+	print(string.format(
+		"[PortalAudit] Entrada Templo Dorado | %s | %s | %s | UserId | %s",
+		tostring(doorPromptRef ~= nil and doorPromptRef.Enabled),
+		tostring(doorPromptRef ~= nil and not doorPromptRef.RequiresLineOfSight),
+		tostring(entrySpawn ~= nil),
+		(doorPromptRef ~= nil and doorPromptRef.Enabled and not doorPromptRef.RequiresLineOfSight and entrySpawn ~= nil) and "OK" or "ERROR"
+	))
+	print(string.format(
+		"[PortalAudit] Salida Templo Dorado | %s | %s | true | UserId | %s",
+		tostring(exitPrompt ~= nil and exitPrompt.Enabled),
+		tostring(exitPrompt ~= nil and not exitPrompt.RequiresLineOfSight),
+		(exitPrompt ~= nil and exitPrompt.Enabled and not exitPrompt.RequiresLineOfSight) and "OK" or "ERROR"
+	))
 	print("[ChestAndTempleService] Portal Monumental <-> Cámara Dedicada de Supay Chamán (96x96x44) enlazado.")
 end
 

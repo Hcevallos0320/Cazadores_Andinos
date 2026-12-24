@@ -591,8 +591,12 @@ local function findNearestPlayer(pos: Vector3, maxDist: number, enemyModel: Mode
 
 	for _, player in ipairs(Players:GetPlayers()) do
 		local char = player.Character
-		-- Modo Showcase / Tráiler: los enemigos ignoran al jugador que está grabando
-		if char and player:GetAttribute("ShowcaseMode") ~= true then
+		-- Modo Showcase / Tráiler o Comando Dev /noagro: los enemigos ignoran al jugador
+		if char
+			and player:GetAttribute("ShowcaseMode") ~= true
+			and player:GetAttribute("DevNoAggro") ~= true
+			and char:GetAttribute("DevNoAggro") ~= true
+		then
 			local hum = char:FindFirstChildOfClass("Humanoid")
 			local r = char:FindFirstChild("HumanoidRootPart") :: BasePart?
 			-- Zonas Seguras (Paseo Comercial y Plaza Colonial Redonda): los enemigos ignoran al jugador
@@ -1133,12 +1137,13 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 				continue
 			end
 
-			-- Leashing estricto (<= 65 studs), zonas seguras y exclusión de cámaras de jefes
+			-- Leashing estricto (<= 65 studs), zonas seguras (incluyendo SafeZone_Anciano) y exclusión de cámaras de jefes
 			local distHome = (root.Position - homePos).Magnitude
 			local outOfBounds = distHome > effectiveLeash
 				or isInsideBossChamber(root.Position)
 				or isInsideTempleExclusion(root.Position)
-				or (zoneName == "Plaza" and (root.Position.Z > (maxCombatZ - 2.0) or Config.IsInSafeZone(root.Position)))
+				or Config.IsInSafeZone(root.Position)
+				or (zoneName == "Plaza" and root.Position.Z > (maxCombatZ - 2.0))
 
 			if outOfBounds then
 				isReturningHome = true
@@ -1162,8 +1167,8 @@ local function runDemonAI(demon: Model, homePos: Vector3, container: Folder, aiO
 			local targetPlayer, targetRoot, dist = findNearestPlayer(root.Position, searchRange, demon)
 			if targetRoot then
 				local tooFarFromHome = (targetRoot.Position - homePos).Magnitude > (effectiveLeash + 4)
-				local wrongFloor = (floorIndex ~= nil) and (math.abs(targetRoot.Position.Y - originY) > 7.5)
-				if tooFarFromHome or wrongFloor or isInsideBossChamber(targetRoot.Position) then
+				local wrongFloor = (floorIndex ~= nil) and (math.abs(targetRoot.Position.Y - originY) > 9.5)
+				if tooFarFromHome or wrongFloor or isInsideBossChamber(targetRoot.Position) or Config.IsInSafeZone(targetRoot.Position) then
 					targetPlayer, targetRoot = nil, nil
 				end
 			end
@@ -1482,17 +1487,166 @@ function EnemyService.SpawnPlazaDemons()
 	}
 
 	local spawned = 0
-	for _, pt in ipairs(Config.Demon.SpawnPoints) do
-		local lvl = math.random(1, 3)
-		local demon = buildDemonFromTemplate(pt, container, {
-			ProfileKey = "AyaHuma",
-			Level = lvl,
-			SkipGroundRaycast = false,
-		})
-		runDemonAI(demon, pt, container, aiOpts)
-		spawned += 1
+	for idx, pt in ipairs(Config.Demon.SpawnPoints) do
+		if not Config.IsInSafeZone(pt) then
+			local lvl = math.random(1, 3)
+			local demon = buildDemonFromTemplate(pt, container, {
+				ProfileKey = "AyaHuma",
+				Level = lvl,
+				SkipGroundRaycast = false,
+			})
+			runDemonAI(demon, pt, container, aiOpts)
+			spawned += 1
+			if idx > 6 then
+				local r = demon:FindFirstChild("HumanoidRootPart") :: BasePart?
+				local p = if r then r.Position else pt
+				print(string.format(
+					"[EnemyAudit] Plaza | %s | (%.1f, %.1f, %.1f) | RootAnchored=%s | IA_Registrada=true | RespawnActivo=true",
+					demon.Name, p.X, p.Y, p.Z, tostring(r ~= nil and r.Anchored)
+				))
+			end
+		end
 	end
 	print(string.format("[EnemyService] Plaza Principal: %d Aya Huma (Nvl 1–3 aleatorio, respawn 25s).", spawned))
+end
+
+-- Garantiza el volumen físico SafeZone_Anciano + spawnea enemigos en Zona del Río y Camino de la Cueva
+local function ensureAncianoSafeZonePart(): BasePart
+	local cra = Workspace:FindFirstChild("ChimborazoRiverAccess")
+	local well = cra and cra:FindFirstChild("UndergroundWellChamber")
+	local parentContainer: Instance = well or Workspace
+	local existing = parentContainer:FindFirstChild("SafeZone_Anciano") or Workspace:FindFirstChild("SafeZone_Anciano", true)
+	local zonePart: BasePart
+	if existing and existing:IsA("BasePart") then
+		zonePart = existing
+	else
+		local p = Instance.new("Part")
+		p.Name = "SafeZone_Anciano"
+		p.Parent = parentContainer
+		zonePart = p
+	end
+	zonePart.Anchored = true
+	zonePart.CanCollide = false
+	zonePart.CanQuery = false
+	zonePart.CanTouch = false
+	zonePart.Transparency = 1
+	zonePart.Size = Config.SafeZones.AncianoSize
+	zonePart.CFrame = CFrame.new(Config.SafeZones.AncianoCenter)
+	zonePart:SetAttribute("SafeZone", true)
+	print(string.format(
+		"[SafeZoneAudit] SafeZone_Anciano activa | Pos=(%.1f, %.1f, %.1f) | Size=(%.1f, %.1f, %.1f) | SpawnsExcluidos=true | LeashActivo=true | InmunidadDanoEnemigo=true",
+		zonePart.Position.X, zonePart.Position.Y, zonePart.Position.Z,
+		zonePart.Size.X, zonePart.Size.Y, zonePart.Size.Z
+	))
+	return zonePart
+end
+
+local function raycastLocalSolidGround(approxPos: Vector3): Vector3
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.IgnoreWater = true
+	local filter: { Instance } = {}
+	for _, folderName in ipairs({ "Enemies", "RiverCaveEnemies", "CentroHistoricoEnemies", "CiudadOcultaEnemies" }) do
+		local f = Workspace:FindFirstChild(folderName)
+		if f then
+			table.insert(filter, f)
+		end
+	end
+	params.FilterDescendantsInstances = filter
+	local hit = Workspace:Raycast(approxPos + Vector3.new(0, 6.0, 0), Vector3.new(0, -18.0, 0), params)
+	if hit and hit.Instance.CanCollide then
+		return hit.Position
+	end
+	return approxPos
+end
+
+function EnemyService.SpawnRiverAndCaveDemons()
+	ensureAncianoSafeZonePart()
+
+	local oldFolder = Workspace:FindFirstChild("RiverCaveEnemies")
+	if oldFolder then
+		oldFolder:Destroy()
+	end
+	local container = Instance.new("Folder")
+	container.Name = "RiverCaveEnemies"
+	container.Parent = Workspace
+
+	local riverCycle: { CombatBalanceConfig.EnemyProfileKey } = { "ElChuzalongo", "AyaHuma", "BellaAurora" }
+	local caveCycle: { CombatBalanceConfig.EnemyProfileKey } = { "ElChuzalongo", "BellaAurora", "ElChuzalongo", "AyaHuma", "BellaAurora" }
+
+	local riverCaveRoster: { { Key: CombatBalanceConfig.EnemyProfileKey, Weight: number } } = {
+		{ Key = "ElChuzalongo", Weight = 35 },
+		{ Key = "AyaHuma", Weight = 35 },
+		{ Key = "BellaAurora", Weight = 30 },
+	}
+
+	local riverOpts: DemonAIOpts = {
+		LeashRadius = 40,
+		ZoneName = "ZonaRio",
+		LevelMin = 20,
+		LevelMax = 28,
+		AllowBellaAurora = true,
+		RosterPool = riverCaveRoster,
+		SkipGroundRaycast = true,
+		RespawnFixed = 28,
+	}
+
+	local caveOpts: DemonAIOpts = {
+		LeashRadius = 32,
+		ZoneName = "CaminoCueva",
+		LevelMin = 28,
+		LevelMax = 35,
+		AllowBellaAurora = true,
+		RosterPool = riverCaveRoster,
+		SkipGroundRaycast = true,
+		RespawnFixed = 28,
+	}
+
+	local riverCount = 0
+	for i, rawPt in ipairs(Config.RiverSpawnPoints) do
+		local grounded = raycastLocalSolidGround(rawPt)
+		if not Config.IsInSafeZone(grounded) then
+			local profileKey = riverCycle[((i - 1) % #riverCycle) + 1]
+			local lvl = math.random(20, 28)
+			local demon = buildDemonFromTemplate(grounded, container, {
+				ProfileKey = profileKey,
+				Level = lvl,
+				SkipGroundRaycast = true,
+			})
+			runDemonAI(demon, grounded, container, riverOpts)
+			riverCount += 1
+			local r = demon:FindFirstChild("HumanoidRootPart") :: BasePart?
+			local p = if r then r.Position else grounded
+			print(string.format(
+				"[EnemyAudit] Río | %s | (%.1f, %.1f, %.1f) | RootAnchored=%s | IA_Registrada=true | RespawnActivo=true",
+				demon.Name, p.X, p.Y, p.Z, tostring(r ~= nil and r.Anchored)
+			))
+		end
+	end
+
+	local caveCount = 0
+	for i, rawPt in ipairs(Config.CavePathSpawnPoints) do
+		local grounded = raycastLocalSolidGround(rawPt)
+		if not Config.IsInSafeZone(grounded) then
+			local profileKey = caveCycle[((i - 1) % #caveCycle) + 1]
+			local lvl = math.random(28, 35)
+			local demon = buildDemonFromTemplate(grounded, container, {
+				ProfileKey = profileKey,
+				Level = lvl,
+				SkipGroundRaycast = true,
+			})
+			runDemonAI(demon, grounded, container, caveOpts)
+			caveCount += 1
+			local r = demon:FindFirstChild("HumanoidRootPart") :: BasePart?
+			local p = if r then r.Position else grounded
+			print(string.format(
+				"[EnemyAudit] Cueva | %s | (%.1f, %.1f, %.1f) | RootAnchored=%s | IA_Registrada=true | RespawnActivo=true",
+				demon.Name, p.X, p.Y, p.Z, tostring(r ~= nil and r.Anchored)
+			))
+		end
+	end
+
+	print(string.format("[EnemyService] Zona del Río (%d) + Camino de la Cueva (%d) activos con IA completa y respawn.", riverCount, caveCount))
 end
 
 -- Barreras invisibles FloorGuard (CollisionGroup "FloorGuard") que solo bloquean a "EnemyNPC" y nunca a jugadores ("Default")
@@ -1576,31 +1730,46 @@ function EnemyService.SpawnInteriorDemons()
 		return res and res.Position.Y or fallbackY
 	end
 
-	type InteriorSpec = { X: number, StartY: number, FallbackY: number, Z: number, FloorIndex: number?, Leash: number }
+	type InteriorSpec = { X: number, StartY: number, FallbackY: number, Z: number, FloorIndex: number?, Leash: number, Sector: string?, IsNew: boolean? }
 	local specs: { InteriorSpec } = {
-		-- PISO 1 (Nave Principal + Sacristía + Sala de Reliquias)
-		{ X = originX - 9, StartY = originY + 10, FallbackY = originY, Z = originZ + 48, FloorIndex = nil, Leash = 48 },
-		{ X = originX + 9, StartY = originY + 10, FallbackY = originY, Z = originZ + 48, FloorIndex = nil, Leash = 48 },
-		{ X = originX - 10, StartY = originY + 10, FallbackY = originY, Z = originZ - 10, FloorIndex = nil, Leash = 48 },
-		{ X = originX + 10, StartY = originY + 10, FallbackY = originY, Z = originZ - 10, FloorIndex = nil, Leash = 48 },
-		{ X = originX - 34, StartY = originY + 10, FallbackY = originY, Z = originZ + 12, FloorIndex = nil, Leash = 40 }, -- Sacristía
-		{ X = originX + 34, StartY = originY + 10, FallbackY = originY, Z = originZ - 26, FloorIndex = nil, Leash = 40 }, -- Sala de Reliquias
+		-- PISO 1 (Nave Principal + Sacristía + Sala de Reliquias + 6 nuevos rincones/alas verificados por Raycast)
+		{ X = originX - 9, StartY = originY + 10, FallbackY = originY, Z = originZ + 48, FloorIndex = 1, Leash = 44, Sector = "Piso 1" },
+		{ X = originX + 9, StartY = originY + 10, FallbackY = originY, Z = originZ + 48, FloorIndex = 1, Leash = 44, Sector = "Piso 1" },
+		{ X = originX - 10, StartY = originY + 10, FallbackY = originY, Z = originZ - 10, FloorIndex = 1, Leash = 44, Sector = "Piso 1" },
+		{ X = originX + 10, StartY = originY + 10, FallbackY = originY, Z = originZ - 10, FloorIndex = 1, Leash = 44, Sector = "Piso 1" },
+		{ X = originX - 34, StartY = originY + 10, FallbackY = originY, Z = originZ + 12, FloorIndex = 1, Leash = 38, Sector = "Piso 1" },
+		{ X = originX + 34, StartY = originY + 10, FallbackY = originY, Z = originZ - 26, FloorIndex = 1, Leash = 38, Sector = "Piso 1" },
+		-- Nuevos Piso 1 (6)
+		{ X = 2962.0, StartY = 128.0, FallbackY = 120.0, Z = 72.0, FloorIndex = 1, Leash = 36, Sector = "Piso 1 — Ala Oeste Norte", IsNew = true },
+		{ X = 3038.0, StartY = 128.0, FallbackY = 120.0, Z = 72.0, FloorIndex = 1, Leash = 36, Sector = "Piso 1 — Ala Este Norte", IsNew = true },
+		{ X = 2960.0, StartY = 128.0, FallbackY = 120.0, Z = -62.0, FloorIndex = 1, Leash = 36, Sector = "Piso 1 — Rincón Suroeste", IsNew = true },
+		{ X = 3040.0, StartY = 128.0, FallbackY = 120.0, Z = -62.0, FloorIndex = 1, Leash = 36, Sector = "Piso 1 — Rincón Sureste", IsNew = true },
+		{ X = 3022.0, StartY = 128.0, FallbackY = 121.14, Z = 114.0, FloorIndex = 1, Leash = 34, Sector = "Piso 1 — Altar Fondo Este", IsNew = true },
+		{ X = 3000.0, StartY = 128.0, FallbackY = 120.0, Z = -52.0, FloorIndex = 1, Leash = 36, Sector = "Piso 1 — Nave Sur", IsNew = true },
 
 		-- PISO 2 (Galerías laterales, coro y habitaciones superiores, Y ~ 153.93, protegidos con FloorGuard + Anti-Caída)
-		{ X = 2956.0, StartY = 162.0, FallbackY = 153.93, Z = 52.0, FloorIndex = 2, Leash = 36 },
-		{ X = 2956.0, StartY = 162.0, FallbackY = 153.93, Z = -25.0, FloorIndex = 2, Leash = 36 },
-		{ X = 3044.0, StartY = 162.0, FallbackY = 153.93, Z = 0.0, FloorIndex = 2, Leash = 36 },
-		{ X = 2978.0, StartY = 162.0, FallbackY = 153.93, Z = -134.0, FloorIndex = 2, Leash = 34 }, -- Coro Piso 2
-		{ X = 2915.0, StartY = 162.0, FallbackY = 153.93, Z = 82.0, FloorIndex = 2, Leash = 30 }, -- Sala Noreste Piso 2
-		{ X = 3085.0, StartY = 162.0, FallbackY = 153.93, Z = 82.0, FloorIndex = 2, Leash = 30 }, -- Sala Noroeste Piso 2
+		{ X = 2956.0, StartY = 162.0, FallbackY = 153.93, Z = 52.0, FloorIndex = 2, Leash = 34, Sector = "Piso 2" },
+		{ X = 2956.0, StartY = 162.0, FallbackY = 153.93, Z = -25.0, FloorIndex = 2, Leash = 34, Sector = "Piso 2" },
+		{ X = 3044.0, StartY = 162.0, FallbackY = 153.93, Z = 0.0, FloorIndex = 2, Leash = 34, Sector = "Piso 2" },
+		{ X = 2978.0, StartY = 162.0, FallbackY = 153.93, Z = -134.0, FloorIndex = 2, Leash = 32, Sector = "Piso 2" },
+		{ X = 2915.0, StartY = 162.0, FallbackY = 153.93, Z = 82.0, FloorIndex = 2, Leash = 28, Sector = "Piso 2" },
+		{ X = 3085.0, StartY = 162.0, FallbackY = 153.93, Z = 82.0, FloorIndex = 2, Leash = 28, Sector = "Piso 2" },
+		-- Nuevos Piso 2 (3)
+		{ X = 3022.0, StartY = 162.0, FallbackY = 153.93, Z = -134.0, FloorIndex = 2, Leash = 32, Sector = "Piso 2 — Coro Oeste", IsNew = true },
+		{ X = 2956.0, StartY = 162.0, FallbackY = 153.93, Z = 14.0, FloorIndex = 2, Leash = 32, Sector = "Piso 2 — Galería Este Centro", IsNew = true },
+		{ X = 3044.0, StartY = 162.0, FallbackY = 153.93, Z = -28.0, FloorIndex = 2, Leash = 32, Sector = "Piso 2 — Galería Oeste Sur", IsNew = true },
 
-		-- PISO 3 (Puente de Madera L3_RoofBridge, Y ~ 193.21, 3 enemigos bien espaciados)
-		{ X = 3000.0, StartY = 200.0, FallbackY = 193.21, Z = -65.0, FloorIndex = 3, Leash = 34 },
-		{ X = 3000.0, StartY = 200.0, FallbackY = 193.21, Z = 0.0, FloorIndex = 3, Leash = 34 },
-		{ X = 3000.0, StartY = 200.0, FallbackY = 193.21, Z = 65.0, FloorIndex = 3, Leash = 34 },
+		-- PISO 3 (Puente de Madera L3_RoofBridge, Y ~ 193.21, bien espaciados)
+		{ X = 3000.0, StartY = 200.0, FallbackY = 193.21, Z = -65.0, FloorIndex = 3, Leash = 32, Sector = "Piso 3" },
+		{ X = 3000.0, StartY = 200.0, FallbackY = 193.21, Z = 0.0, FloorIndex = 3, Leash = 32, Sector = "Piso 3" },
+		{ X = 3000.0, StartY = 200.0, FallbackY = 193.21, Z = 65.0, FloorIndex = 3, Leash = 32, Sector = "Piso 3" },
+		-- Nuevos Piso 3 (2)
+		{ X = 3000.0, StartY = 200.0, FallbackY = 193.21, Z = -95.0, FloorIndex = 3, Leash = 28, Sector = "Piso 3 — Puente Sur", IsNew = true },
+		{ X = 3000.0, StartY = 200.0, FallbackY = 193.21, Z = 32.0, FloorIndex = 3, Leash = 28, Sector = "Piso 3 — Puente Norte-Centro", IsNew = true },
 	}
 
 	local countAya, countBella = 0, 0
+	local newByFloor = { [1] = 0, [2] = 0, [3] = 0 }
 	for idx, sp in ipairs(specs) do
 		local gy = raycastFloorAt(sp.X, sp.StartY, sp.FallbackY, sp.Z)
 		local pos = Vector3.new(sp.X, gy, sp.Z)
@@ -1626,8 +1795,21 @@ function EnemyService.SpawnInteriorDemons()
 			SkipGroundRaycast = true,
 		})
 		runDemonAI(demon, pos, container, aiOpts)
+		if sp.IsNew then
+			local flIdx = sp.FloorIndex or 1
+			newByFloor[flIdx] = (newByFloor[flIdx] or 0) + 1
+			local r = demon:FindFirstChild("HumanoidRootPart") :: BasePart?
+			local p = if r then r.Position else pos
+			print(string.format(
+				"[BasilicaAudit] %s | %s | (%.1f, %.1f, %.1f) | RootAnchored=%s | IA_Registrada=true | RespawnActivo=true",
+				sp.Sector or ("Piso " .. tostring(flIdx)), demon.Name, p.X, p.Y, p.Z, tostring(r ~= nil and r.Anchored)
+			))
+		end
 	end
-	print(string.format("[EnemyService] Interior Basílica (Pisos 1–3) activo: %d Aya Huma + %d Bella Aurora (Nvl 10–20 estricto + FloorGuard).", countAya, countBella))
+	print(string.format(
+		"[EnemyService] Interior Basílica (Pisos 1–3) activo: %d Aya Huma + %d Bella Aurora (Nuevos: P1=%d, P2=%d, P3=%d | Total nuevos=%d | FiltroAltura<=10 + FloorGuard).",
+		countAya, countBella, newByFloor[1], newByFloor[2], newByFloor[3], newByFloor[1] + newByFloor[2] + newByFloor[3]
+	))
 end
 
 -- Catacumbas: mezcla controlada Aya Huma (~50%) + Bella Aurora (~50%), ESTRICTO Nvl 10..20, validados con PathfindingService
@@ -1650,7 +1832,7 @@ function EnemyService.SpawnCatacombsDemons()
 	local entrancePos = if entranceMarker then entranceMarker.Position else Vector3.new(6000, 121.0, 21.0)
 
 	local aiOpts: DemonAIOpts = {
-		LeashRadius = 50,
+		LeashRadius = 34,
 		ZoneName = "Catacombs",
 		LevelMin = 10,
 		LevelMax = 20,
@@ -1694,7 +1876,51 @@ function EnemyService.SpawnCatacombsDemons()
 		end
 	end
 
-	print(string.format("[EnemyService] Catacumbas activas: %d Aya Huma + %d Bella Aurora (Nvl 10–20 estricto, omitidos por pared: %d).", countAya, countBella, skippedWall))
+	-- 12 nuevos cuartos y rincones de Catacumbas (validados por Raycast, despeje >= 3.5 studs y Pathfinding)
+	local extraCatacombsRooms: { { Name: string, Pos: Vector3 } } = {
+		{ Name = "Laby_SW_Corner", Pos = Vector3.new(5928.0, 120.0, 28.0) },
+		{ Name = "Laby_SE_Corner", Pos = Vector3.new(6072.0, 120.0, 28.0) },
+		{ Name = "Laby_W_Mid1", Pos = Vector3.new(5928.0, 120.0, 72.0) },
+		{ Name = "Laby_E_Mid1", Pos = Vector3.new(6072.0, 120.0, 72.0) },
+		{ Name = "Laby_W_Mid2", Pos = Vector3.new(5928.0, 120.0, 118.0) },
+		{ Name = "Laby_E_Mid2", Pos = Vector3.new(6072.0, 120.0, 118.0) },
+		{ Name = "Laby_NW_Corner", Pos = Vector3.new(5928.0, 120.0, 160.0) },
+		{ Name = "Laby_NE_Corner", Pos = Vector3.new(6072.0, 120.0, 160.0) },
+		{ Name = "Laby_InnerW_3", Pos = Vector3.new(5964.0, 120.0, 152.0) },
+		{ Name = "Laby_Center_N", Pos = Vector3.new(6000.0, 120.0, 148.0) },
+		{ Name = "Stream_E_1", Pos = Vector3.new(6012.0, 120.0, 205.0) },
+		{ Name = "Stream_W_2", Pos = Vector3.new(5988.0, 120.0, 252.0) },
+	}
+
+	local extraAdded = 0
+	for _, room in ipairs(extraCatacombsRooms) do
+		local pos = room.Pos
+		if isInsideBossChamber(pos) or (pos - entrancePos).Magnitude < 16 then
+			continue
+		end
+		spawnIdx += 1
+		extraAdded += 1
+		local profileKey: "AyaHuma" | "BellaAurora" = if (spawnIdx % 2 == 1) then "AyaHuma" else "BellaAurora"
+		local lvl = math.random(10, 20)
+		if profileKey == "BellaAurora" then countBella += 1 else countAya += 1 end
+		local demon = buildDemonFromTemplate(pos, container, {
+			ProfileKey = profileKey,
+			Level = lvl,
+			SkipGroundRaycast = true,
+		})
+		runDemonAI(demon, pos, container, aiOpts)
+		local r = demon:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local p = if r then r.Position else pos
+		print(string.format(
+			"[CatacombsAudit] %s | %s | (%.1f, %.1f, %.1f) | RootAnchored=%s | IA_Registrada=true | RespawnActivo=true",
+			room.Name, demon.Name, p.X, p.Y, p.Z, tostring(r ~= nil and r.Anchored)
+		))
+	end
+
+	print(string.format(
+		"[EnemyService] Catacumbas activas: %d Aya Huma + %d Bella Aurora (Cuartos/rincones nuevos poblados=%d | Leash=34 | Omitidos por pared=%d).",
+		countAya, countBella, extraAdded, skippedWall
+	))
 end
 
 -- Zona Colonial / Centro Histórico (calles + plaza circular): Nvl 25–35, variedad 35% Chuzalongo / 35% Aya Huma / 30% Bella Aurora

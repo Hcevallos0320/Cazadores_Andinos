@@ -1890,7 +1890,19 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 
-	-- 4. Medidor Celestial 12-Combo
+	-- 4. Medidor Celestial (12 combos en las 2 Celestiales premium | 30 combos en todas las demás armas)
+	local eqWAttr = tostring(player:GetAttribute("EquippedWeapon") or "")
+	local isEquippedCelestial12 = (eqWAttr == "EspadaFlamigeraSanMiguel" or eqWAttr == "LanzaVirgenApocaliptica")
+	celShow12 = true
+	if not celActive then
+		celMaxCombo = if isEquippedCelestial12 then 12 else 30
+		celType = if eqWAttr == "LanzaVirgenApocaliptica" then "ApocalypticStar" else "ArchangelFire"
+		celModeName = if eqWAttr == "LanzaVirgenApocaliptica"
+			then "ASCENSIÓN APOCALÍPTICA"
+			elseif eqWAttr == "EspadaFlamigeraSanMiguel" then "IRA DEL ARCÁNGEL"
+			else "MODO CELESTIAL"
+	end
+
 	if not celShow12 then
 		celFrame.Visible = false
 	else
