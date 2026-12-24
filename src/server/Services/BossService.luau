@@ -35,7 +35,20 @@ local WALK_SPEED_P1 = BOSS_STATS.Profile.WalkSpeed
 local WALK_SPEED_P2 = BOSS_STATS.Profile.ChaseSpeed
 
 type BossState = "Seated" | "Waking" | "Combat" | "Dead"
-type AttackKind = "None" | "ColossalSweep" | "VerticalSlam" | "AbyssPillars" | "ArcaneProjectiles" | "ColossalCombo" | "RangedPunish"
+type AttackKind =
+	"None"
+	| "BlowgunRain"
+	| "ControlledSpear"
+	| "SyncCombo"
+	| "VenomSpray"
+	| "JungleSpray"
+	| "SpectralStalk"
+	| "ColossalSweep"
+	| "VerticalSlam"
+	| "AbyssPillars"
+	| "ArcaneProjectiles"
+	| "ColossalCombo"
+	| "RangedPunish"
 
 type JointEntry = {
 	Motor: Motor6D,
@@ -68,6 +81,18 @@ type BossRig = {
 
 local activeBoss: BossRig? = nil
 local heartbeatConn: RBXScriptConnection? = nil
+
+-- Estado de Iwia Amazónico: Anaconda Mascota, Vampirismo, Invisibilidad y Flauta de Supay
+local activeAnaconda: Model? = nil
+local anacondaRoot: BasePart? = nil
+local anacondaMode: "Guard" | "Hunt" = "Guard"
+local nextAnacondaModeSwitch = 0.0
+local nextAnacondaAttack = 0.0
+local vampirismUntil = 0.0
+local invisibleUntil = 0.0
+local isIwiaInvisible = false
+local nextSupayFluteAt = 0.0
+local junglePoisonLoopStarted = false
 
 local function resolvePart(root: Instance, name: string): BasePart?
 	local f = root:FindFirstChild(name, true)
@@ -474,7 +499,9 @@ local function spawnArchonBoss()
 	local assets = ReplicatedStorage:FindFirstChild("Assets")
 	local enemiesFolder = assets and assets:FindFirstChild("Enemies")
 	local template = enemiesFolder
-		and (enemiesFolder:FindFirstChild("Iwia") or enemiesFolder:FindFirstChild("Catacombs_FinalBoss"))
+		and (enemiesFolder:FindFirstChild("Iwia_Amazonico")
+			or enemiesFolder:FindFirstChild("Iwia")
+			or enemiesFolder:FindFirstChild("Catacombs_FinalBoss"))
 
 	local visual: Model
 	if template and template:IsA("Model") then
@@ -744,6 +771,9 @@ local function spawnArchonBoss()
 		if hp <= 0 and rig.State ~= "Dead" then
 			rig.State = "Dead"
 			rig.DeathStart = os.clock()
+			cleanupAnaconda(rig)
+			setIwiaInvisibility(rig, false)
+			vampirismUntil = 0
 			rig.Model:SetAttribute("Invulnerable", true)
 			rig.Root.Anchored = true
 			if rig.OverheadBar then
@@ -803,6 +833,19 @@ end
 -- ============================================================================
 
 local function resetBossToThrone(boss: BossRig)
+	cleanupAnaconda(boss)
+	setIwiaInvisibility(boss, false)
+	vampirismUntil = 0
+	invisibleUntil = 0
+	local drip = boss.Root:FindFirstChild("BlightDripFX")
+	if drip then
+		drip:Destroy()
+	end
+	-- Si se había transformado al modelo marchito de Fase II, re-spawnear limpio en Fase I
+	if boss.Phase == 2 then
+		task.defer(spawnArchonBoss)
+		return
+	end
 	boss.State = "Seated"
 	boss.Phase = 1
 	boss.Attack = "None"
@@ -852,137 +895,582 @@ local function flashParryWindow(boss: BossRig, attackKind: ("Parryable" | "Heavy
 	end
 end
 
+-- ============================================================================
+-- MECÁNICAS AMAZÓNICAS DE IWIA: ANACONDA, VENENOS, LANZA, CERBATANA Y SIGILO
+-- ============================================================================
+local function notifyArena(zone: BasePart, text: string, success: boolean?)
+	local ev = Remotes.Get("VendorNotify")
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local ch = plr.Character
+		local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if r and isPointInZone(r.Position, zone) then
+			ev:FireClient(plr, { Text = text, Success = success == true })
+		end
+	end
+end
+
+local function playDistantSupayFlute(host: BasePart)
+	local s = Instance.new("Sound")
+	s.Name = "DistantSupayFlute"
+	s.SoundId = "rbxassetid://9114221580"
+	s.Volume = 0.42
+	s.PlaybackSpeed = 1.18 + math.random() * 0.14
+	s.RollOffMaxDistance = 240
+	local rev = Instance.new("ReverbSoundEffect")
+	rev.DecayTime = 3.2
+	rev.WetLevel = 0.25
+	rev.Parent = s
+	s.Parent = host
+	s:Play()
+	Debris:AddItem(s, 5.0)
+end
+
+local function ensureJunglePoisonLoop()
+	if junglePoisonLoopStarted then
+		return
+	end
+	junglePoisonLoopStarted = true
+	task.spawn(function()
+		while true do
+			task.wait(1.8)
+			local now = os.clock()
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local ch = plr.Character
+				local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+				local root = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if not hum or not root or hum.Health <= 0 then
+					if plr:GetAttribute("JunglePoison") == true then
+						plr:SetAttribute("JunglePoison", false)
+					end
+					continue
+				end
+				-- Veneno Selvático (Fase 2 de Iwia): solo se cura con Antídoto Selvático de la tienda
+				if plr:GetAttribute("JunglePoison") == true then
+					hum:TakeDamage(6)
+					spawnBurstFX(root.Position + Vector3.new(0, 1.5, 0), Color3.fromRGB(35, 235, 165), Color3.fromRGB(90, 35, 165), 6, 8, 0.5)
+				else
+					local fx = root:FindFirstChild("JunglePoisonFX")
+					if fx then
+						fx:Destroy()
+					end
+				end
+				-- Veneno normal de la Anaconda (dura 6s)
+				local pEnd = tonumber(plr:GetAttribute("IwiaPoisonEnd")) or 0
+				if now < pEnd then
+					hum:TakeDamage(4)
+					spawnBurstFX(root.Position + Vector3.new(0, 1.2, 0), Color3.fromRGB(40, 210, 120), Color3.fromRGB(15, 70, 45), 5, 6, 0.4)
+				end
+			end
+		end
+	end)
+end
+
+local function applyNormalPoison(plr: Player)
+	plr:SetAttribute("IwiaPoisonEnd", os.clock() + 6.0)
+end
+
+local function applySpearDebuff(plr: Player)
+	plr:SetAttribute("IwiaSpearDebuffEnd", os.clock() + 8.0)
+	Remotes.Get("VendorNotify"):FireClient(plr, {
+		Text = "Marca de la Chonta: recibes +15% de daño durante 8 s.",
+		Success = false,
+	})
+end
+
+local function applyJunglePoison(plr: Player)
+	if plr:GetAttribute("JunglePoison") == true then
+		return
+	end
+	plr:SetAttribute("JunglePoison", true)
+	local ch = plr.Character
+	local root = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if root and not root:FindFirstChild("JunglePoisonFX") then
+		local pe = Instance.new("ParticleEmitter")
+		pe.Name = "JunglePoisonFX"
+		pe.Color = ColorSequence.new(Color3.fromRGB(35, 245, 165), Color3.fromRGB(115, 45, 215))
+		pe.Size = NumberSequence.new(0.6, 0.1)
+		pe.Lifetime = NumberRange.new(0.5, 1.0)
+		pe.Rate = 12
+		pe.Speed = NumberRange.new(1.5, 3.5)
+		pe.Parent = root
+	end
+	Remotes.Get("VendorNotify"):FireClient(plr, {
+		Text = "¡VENENO SELVÁTICO! Daño periódico permanente — cúralo con un Antídoto Selvático de la tienda.",
+		Success = false,
+	})
+end
+
+local function dealIwiaHit(boss: BossRig, plr: Player, dmg: number, isUnblockable: boolean, applySpearMark: boolean): boolean
+	local hit = CombatService.ResolveIncomingEnemyHit(plr, boss.Model, dmg, isUnblockable)
+	if hit then
+		if applySpearMark then
+			applySpearDebuff(plr)
+		end
+		if os.clock() < vampirismUntil and boss.Humanoid.Health > 0 then
+			local heal = math.min(65, math.max(12, math.floor(dmg * 0.18)))
+			boss.Humanoid.Health = math.min(boss.Humanoid.MaxHealth, boss.Humanoid.Health + heal)
+			spawnBurstFX(boss.Root.Position + Vector3.new(0, 4, 0), Color3.fromRGB(220, 35, 95), Color3.fromRGB(120, 45, 240), 12, 12, 0.9)
+		end
+	end
+	return hit
+end
+
+local function cleanupAnaconda(boss: BossRig?)
+	if boss and boss.Model then
+		boss.Model:SetAttribute("IwiaGuardActive", false)
+	end
+	if activeAnaconda and activeAnaconda.Parent then
+		activeAnaconda:Destroy()
+	end
+	activeAnaconda = nil
+	anacondaRoot = nil
+end
+
+local function spawnAnaconda(boss: BossRig)
+	cleanupAnaconda(boss)
+	local cc = Workspace:FindFirstChild("CatacombsChamber") or Workspace
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local enemiesFolder = assets and assets:FindFirstChild("Enemies")
+	local tpl = enemiesFolder and enemiesFolder:FindFirstChild("Iwia_Anaconda")
+
+	local snake = Instance.new("Model")
+	snake.Name = "Iwia_AnacondaPet"
+	snake:SetAttribute("IsEnemy", true)
+	snake:SetAttribute("Invulnerable", true) -- Muere automáticamente al llegar Iwia al 50% HP
+
+	local sRoot = Instance.new("Part")
+	sRoot.Name = "HumanoidRootPart"
+	sRoot.Size = Vector3.new(3.6, 3.2, 5.2)
+	sRoot.Transparency = 1
+	sRoot.Anchored = true
+	sRoot.CanCollide = false
+	sRoot.CFrame = boss.Root.CFrame * CFrame.new(8.5, -2.5, -4.0)
+	sRoot.Parent = snake
+	snake.PrimaryPart = sRoot
+
+	if tpl and tpl:IsA("Model") then
+		local vis = tpl:Clone()
+		vis.Name = "Visual"
+		vis.Parent = snake
+		local _, sz = vis:GetBoundingBox()
+		if sz.Y > 0.2 then
+			vis:ScaleTo(6.8 / sz.Y)
+		end
+		vis:PivotTo(sRoot.CFrame)
+		for _, d in ipairs(vis:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.Anchored = false
+				d.CanCollide = false
+				d.Massless = true
+				if string.find(d.Name, "Emissive", 1, true) then
+					local sa = d:FindFirstChildOfClass("SurfaceAppearance")
+					if sa then sa:Destroy() end
+					if d:IsA("MeshPart") then d.TextureID = "" end
+					d.Material = Enum.Material.Neon
+					d.Color = Color3.fromRGB(45, 245, 225)
+				end
+				local w = Instance.new("WeldConstraint")
+				w.Part0 = sRoot
+				w.Part1 = d
+				w.Parent = sRoot
+			end
+		end
+	else
+		-- Respaldo temporal si aún no se importó Iwia_Anaconda.fbx en Studio
+		local body = Instance.new("Part")
+		body.Name = "FallbackSerpent"
+		body.Size = Vector3.new(2.8, 2.4, 7.5)
+		body.Color = Color3.fromRGB(28, 72, 62)
+		body.Material = Enum.Material.SmoothPlastic
+		body.CanCollide = false
+		body.Massless = true
+		body.CFrame = sRoot.CFrame
+		body.Parent = snake
+		local w = Instance.new("WeldConstraint")
+		w.Part0 = sRoot
+		w.Part1 = body
+		w.Parent = sRoot
+	end
+
+	snake.Parent = cc
+	activeAnaconda = snake
+	anacondaRoot = sRoot
+	anacondaMode = "Guard"
+	boss.Model:SetAttribute("IwiaGuardActive", true)
+	nextAnacondaModeSwitch = os.clock() + 15.0
+	nextAnacondaAttack = os.clock() + 2.2
+	notifyArena(boss.ArenaZone, "🐍 La Anaconda entra en MODO PROTECCIÓN (reduce el daño recibido por Iwia y defiende el cuerpo a cuerpo).", false)
+end
+
+local function castAnacondaVenomSpray(boss: BossRig, originPos: Vector3)
+	local pos = Vector3.new(originPos.X, boss.FloorY + 0.18, originPos.Z)
+	local radius = 11.5
+	Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "GroundTelegraph", Position = pos, Radius = radius, Duration = 0.70 })
+	task.delay(0.70, function()
+		if not activeBoss or activeBoss.State ~= "Combat" then
+			return
+		end
+		local pool = Instance.new("Part")
+		pool.Name = "AnacondaVenomPool"
+		pool.Shape = Enum.PartType.Cylinder
+		pool.Size = Vector3.new(0.22, radius * 2, radius * 2)
+		pool.CFrame = CFrame.new(pos) * CFrame.Angles(0, 0, math.rad(90))
+		pool.Anchored = true
+		pool.CanCollide = false
+		pool.Material = Enum.Material.Neon
+		pool.Color = Color3.fromRGB(32, 225, 145)
+		pool.Transparency = 0.55
+		pool.Parent = Workspace
+		Debris:AddItem(pool, 4.5)
+
+		for tickIdx = 1, 4 do
+			task.delay((tickIdx - 1) * 1.0, function()
+				if not activeBoss or activeBoss.State ~= "Combat" then
+					return
+				end
+				for _, plr in ipairs(Players:GetPlayers()) do
+					local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+					if r and (Vector3.new(r.Position.X, pos.Y, r.Position.Z) - pos).Magnitude <= radius then
+						-- La serpiente NUNCA tiene ataques imbloqueables (isUnblockable = false)
+						local hit = CombatService.ResolveIncomingEnemyHit(plr, activeAnaconda or boss.Model, math.floor(BASE_DMG * 0.42), false)
+						if hit then
+							applyNormalPoison(plr)
+						end
+					end
+				end
+			end)
+		end
+	end)
+end
+
+local function setIwiaInvisibility(boss: BossRig, invisible: boolean)
+	if isIwiaInvisible == invisible then
+		return
+	end
+	isIwiaInvisible = invisible
+	local visual = boss.Model:FindFirstChild("VisualBody")
+	if visual then
+		for _, d in ipairs(visual:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.Transparency = if invisible then 0.92 else (if d.Name == "Veil_Cape" then 0.45 else 0)
+			end
+		end
+	end
+	local existingTrail = boss.Root:FindFirstChild("IwiaInvisibleTrail") :: Trail?
+	local existingMist = boss.Root:FindFirstChild("IwiaInvisibleSteps") :: ParticleEmitter?
+	if invisible then
+		spawnBurstFX(boss.Root.Position + Vector3.new(0, 3, 0), Color3.fromRGB(55, 245, 225), Color3.fromRGB(115, 45, 245), 24, 14, 1.0)
+		if not existingTrail then
+			local a0 = Instance.new("Attachment")
+			a0.Position = Vector3.new(0, 1.5, 0)
+			a0.Parent = boss.Root
+			local a1 = Instance.new("Attachment")
+			a1.Position = Vector3.new(0, -3.5, 0)
+			a1.Parent = boss.Root
+			local tr = Instance.new("Trail")
+			tr.Name = "IwiaInvisibleTrail"
+			tr.Attachment0 = a0
+			tr.Attachment1 = a1
+			tr.Lifetime = 1.15
+			tr.Color = ColorSequence.new(Color3.fromRGB(45, 245, 225), Color3.fromRGB(135, 55, 255))
+			tr.Transparency = NumberSequence.new(0.25, 1.0)
+			tr.Parent = boss.Root
+		else
+			existingTrail.Enabled = true
+		end
+		if not existingMist then
+			local pe = Instance.new("ParticleEmitter")
+			pe.Name = "IwiaInvisibleSteps"
+			pe.Color = ColorSequence.new(Color3.fromRGB(45, 245, 225), Color3.fromRGB(125, 50, 245))
+			pe.Size = NumberSequence.new(1.4, 0.2)
+			pe.Lifetime = NumberRange.new(0.8, 1.3)
+			pe.Rate = 24
+			pe.Speed = NumberRange.new(1, 3)
+			pe.Parent = boss.Root
+		else
+			existingMist.Enabled = true
+		end
+	else
+		if existingTrail then existingTrail.Enabled = false end
+		if existingMist then existingMist.Enabled = false end
+	end
+end
+
+local function swapToWitheredPhase2Model(boss: BossRig)
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local enemiesFolder = assets and assets:FindFirstChild("Enemies")
+	local p2Tpl = enemiesFolder and enemiesFolder:FindFirstChild("Iwia_Amazonico_P2")
+	local oldVis = boss.Model:FindFirstChild("VisualBody")
+
+	if p2Tpl and p2Tpl:IsA("Model") then
+		if oldVis then
+			oldVis:Destroy()
+		end
+		local newVis = p2Tpl:Clone()
+		newVis.Name = "VisualBody"
+		newVis.Parent = boss.Model
+		local _, rawSz = newVis:GetBoundingBox()
+		if rawSz.Y > 0.1 then
+			newVis:ScaleTo(BOSS_TARGET_HEIGHT / rawSz.Y)
+		end
+		newVis:PivotTo(boss.Root.CFrame)
+		for _, d in ipairs(newVis:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.Anchored = false
+				d.CanCollide = false
+				d.Massless = true
+				if string.find(d.Name, "Emissive", 1, true) then
+					local sa = d:FindFirstChildOfClass("SurfaceAppearance")
+					if sa then sa:Destroy() end
+					if d:IsA("MeshPart") then d.TextureID = "" end
+					d.Material = Enum.Material.Neon
+					if d.Name == "BlightVenom_Emissive" or d.Name == "Eyes_Emissive" then
+						d.Color = Color3.fromRGB(255, 148, 22)
+					else
+						d.Color = Color3.fromRGB(45, 245, 185)
+					end
+				end
+				local w = Instance.new("WeldConstraint")
+				w.Part0 = boss.Root
+				w.Part1 = d
+				w.Parent = boss.Root
+			end
+		end
+	elseif oldVis then
+		-- Respaldo visual marchito si aún no se importó Iwia_Amazonico_P2.fbx en Studio
+		for _, d in ipairs(oldVis:GetDescendants()) do
+			if d:IsA("BasePart") and not string.find(d.Name, "Emissive", 1, true) then
+				d.Color = d.Color:Lerp(Color3.fromRGB(52, 42, 40), 0.55)
+			end
+		end
+	end
+
+	-- Partículas tóxicas goteando del cuerpo marchito (estilo Blight)
+	if not boss.Root:FindFirstChild("BlightDripFX") then
+		local drip = Instance.new("ParticleEmitter")
+		drip.Name = "BlightDripFX"
+		drip.Color = ColorSequence.new(Color3.fromRGB(255, 155, 25), Color3.fromRGB(45, 245, 175))
+		drip.Size = NumberSequence.new(0.75, 0.15)
+		drip.Lifetime = NumberRange.new(0.6, 1.2)
+		drip.Rate = 18
+		drip.Speed = NumberRange.new(1.5, 4.5)
+		drip.Acceleration = Vector3.new(0, -14, 0)
+		drip.Parent = boss.Root
+	end
+end
+
+local function killAnacondaForSoul(boss: BossRig)
+	if anacondaRoot and anacondaRoot.Parent then
+		spawnBurstFX(anacondaRoot.Position + Vector3.new(0, 2, 0), Color3.fromRGB(45, 245, 225), Color3.fromRGB(255, 145, 25), 55, 22, 1.8)
+	end
+	cleanupAnaconda(boss)
+	invisibleUntil = 0
+	swapToWitheredPhase2Model(boss)
+	notifyArena(boss.ArenaZone, "☠ ¡La Anaconda murió! Iwia consume su alma y SE MARCHITA: ahora puede hacerse INVISIBLE y rociar VENENO SELVÁTICO.", false)
+end
+
+local function castBlowgunSkyRain(boss: BossRig, targetRoot: BasePart)
+	local isAreaCluster = (math.random() < 0.5)
+	playRoarSound(boss.Root, 1.35, 0.85)
+	local drops: { Vector3 } = {}
+	if isAreaCluster then
+		-- Lluvia de dardos en área (5 zonas alrededor del objetivo)
+		local center = Vector3.new(targetRoot.Position.X, boss.FloorY + 0.2, targetRoot.Position.Z)
+		table.insert(drops, center)
+		for i = 1, 4 do
+			local ang = (i / 4) * math.pi * 2 + math.random() * 0.5
+			table.insert(drops, center + Vector3.new(math.cos(ang) * 9.5, 0, math.sin(ang) * 9.5))
+		end
+	else
+		-- Dardos individuales cayendo del cielo sobre cada jugador en la arena
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if r and isPointInZone(r.Position, boss.ArenaZone) then
+				table.insert(drops, Vector3.new(r.Position.X, boss.FloorY + 0.2, r.Position.Z))
+			end
+		end
+	end
+
+	for _, dropPos in ipairs(drops) do
+		Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "GroundTelegraph", Position = dropPos, Radius = 6.0, Duration = 0.85 })
+		task.delay(0.85, function()
+			if not activeBoss or activeBoss.State ~= "Combat" then return end
+			spawnBurstFX(dropPos + Vector3.new(0, 1.2, 0), Color3.fromRGB(45, 245, 225), Color3.fromRGB(145, 55, 255), 14, 16, 0.7)
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if r and (Vector3.new(r.Position.X, dropPos.Y, r.Position.Z) - dropPos).Magnitude <= 6.2 then
+					local hit = dealIwiaHit(boss, plr, math.floor(BASE_DMG * 0.68), false, false)
+					if hit then
+						applyNormalPoison(plr)
+					end
+				end
+			end
+		end)
+	end
+end
+
+local function castControlledSpear(boss: BossRig)
+	local spear = Instance.new("Part")
+	spear.Name = "IwiaTelekineticSpear"
+	spear.Size = Vector3.new(0.65, 0.65, 9.5)
+	spear.Color = Color3.fromRGB(45, 245, 225)
+	spear.Material = Enum.Material.Neon
+	spear.Anchored = true
+	spear.CanCollide = false
+	spear.Parent = Workspace
+	Debris:AddItem(spear, 3.4)
+
+	local hitCd: { [Player]: number } = {}
+	local startT = os.clock()
+	task.spawn(function()
+		while spear.Parent and activeBoss and activeBoss.State == "Combat" and (os.clock() - startT) < 3.1 do
+			local elapsed = os.clock() - startT
+			local ang = elapsed * 3.8
+			local orbitR = 14.0 + math.sin(elapsed * 2.4) * 11.0 -- Controlada dentro de ~25 studs
+			local center = boss.Root.Position
+			local spPos = Vector3.new(center.X + math.cos(ang) * orbitR, boss.FloorY + 3.2, center.Z + math.sin(ang) * orbitR)
+			local tangent = Vector3.new(-math.sin(ang), 0, math.cos(ang))
+			spear.CFrame = CFrame.lookAt(spPos, spPos + tangent)
+
+			local nowS = os.clock()
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if r and (r.Position - spPos).Magnitude <= 5.5 and nowS >= (hitCd[plr] or 0) then
+					hitCd[plr] = nowS + 0.85
+					dealIwiaHit(boss, plr, math.floor(BASE_DMG * 0.78), false, true)
+				end
+			end
+			task.wait(0.06)
+		end
+		if spear.Parent then
+			spear:Destroy()
+		end
+	end)
+end
+
+local function castJungleVenomSpray(boss: BossRig)
+	local sprayOrigin = Vector3.new(boss.Root.Position.X, boss.FloorY + 0.2, boss.Root.Position.Z) + boss.Root.CFrame.LookVector * 8.0
+	local radius = 17.5
+	Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "GroundTelegraph", Position = sprayOrigin, Radius = radius, Duration = 0.75 })
+	task.delay(0.75, function()
+		if not activeBoss or activeBoss.State ~= "Combat" then return end
+		spawnBurstFX(sprayOrigin + Vector3.new(0, 2.5, 0), Color3.fromRGB(35, 245, 165), Color3.fromRGB(115, 45, 245), 48, 22, 1.5)
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if r and (Vector3.new(r.Position.X, sprayOrigin.Y, r.Position.Z) - sprayOrigin).Magnitude <= radius then
+				local hit = dealIwiaHit(boss, plr, math.floor(BASE_DMG * 0.85), false, false)
+				if hit then
+					applyJunglePoison(plr)
+				end
+			end
+		end
+	end)
+end
+
 local function chooseNextAttack(boss: BossRig, targetRoot: BasePart, dist: number, isKiting: boolean?)
 	local now = os.clock()
-	local isRage = (boss.Phase == 2)
-	local decision = BossAdaptiveAI.EvaluateAttack(boss.Model, isRage)
+	local isP2 = (boss.Phase == 2)
+	local decision = BossAdaptiveAI.EvaluateAttack(boss.Model, isP2)
 	local cdMult = decision.CooldownMult
 
 	local chosen: AttackKind
-	if decision.ForceUnblockable then
-		chosen = if dist <= 23.0 then "VerticalSlam" else "AbyssPillars"
-	elseif isKiting and dist > 20.0 then
-		chosen = if math.random() < 0.72 then "RangedPunish" else "AbyssPillars"
-	elseif dist <= 23.0 then
+	if isP2 then
 		local r = math.random()
-		if r < 0.48 or decision.ShouldChainRedFollowup then
-			chosen = "ColossalCombo" -- Barrido 180° (Parryable) -> Aplastamiento Vertical (Rojo Imbloqueable)
-		elseif r < 0.76 then
-			chosen = "ColossalSweep"
+		if not isIwiaInvisible and r < 0.28 then
+			chosen = "SpectralStalk" -- Invisibilidad con estelas + emboscada con lanza
+		elseif r < 0.56 then
+			chosen = "JungleSpray" -- Rociador de Veneno Selvático (solo curable con Antídoto)
+		elseif r < 0.80 then
+			chosen = "BlowgunRain" -- Lluvia de dardos de cerbatana
 		else
-			chosen = "VerticalSlam"
+			chosen = "ControlledSpear" -- Lanza controlada
 		end
 	else
-		chosen = if math.random() < 0.65 then "RangedPunish" else "AbyssPillars"
+		local r = math.random()
+		if isKiting and dist > 20.0 then
+			chosen = if r < 0.60 then "BlowgunRain" else "ControlledSpear"
+		elseif dist <= 22.0 and r < 0.34 then
+			chosen = "SyncCombo" -- Ataque simultáneo Iwia + Anaconda -> Vampirismo si ambos conectan
+		elseif r < 0.62 then
+			chosen = "ControlledSpear"
+		elseif r < 0.84 then
+			chosen = "BlowgunRain"
+		else
+			chosen = "VenomSpray" -- Rociado de veneno de la Anaconda
+		end
 	end
 
 	boss.Attack = chosen
 	boss.AttackStart = now
 
-	if chosen == "ColossalCombo" then
-		boss.AttackDuration = 2.55
-		local w1 = math.max(0.38, 0.55 + decision.WindupDelta)
-		-- Golpe 1: Windup Amarillo/Blanco Parryable -> Barrido 180°
-		flashParryWindow(boss, "Parryable", w1)
-		task.delay(w1, function()
-			if not activeBoss or activeBoss.State ~= "Combat" then return end
-			local stun = activeBoss.Model:GetAttribute("StunUntil")
-			if type(stun) == "number" and os.clock() < stun then return end
-			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SlashArc", CFrame = boss.Root.CFrame, Style = "HorizontalRL", Theme = "Iwia", Scale = 2.1 })
-			spawnBurstFX(boss.Root.Position + boss.Root.CFrame.LookVector * 9, Color3.fromRGB(255, 190, 60), Color3.fromRGB(30, 15, 35), 26, 22, 1.3)
-			for _, plr in ipairs(Players:GetPlayers()) do
-				local ch = plr.Character
-				local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if r and isPointInZone(r.Position, boss.ArenaZone) and (r.Position - boss.Root.Position).Magnitude <= 22.0 then
-					CombatService.ResolveIncomingEnemyHit(plr, boss.Model, math.floor(BASE_DMG * 0.95 + 0.5), false)
-				end
+	if chosen == "BlowgunRain" then
+		boss.AttackDuration = 1.45
+		castBlowgunSkyRain(boss, targetRoot)
+	elseif chosen == "ControlledSpear" then
+		boss.AttackDuration = 2.0
+		flashParryWindow(boss, "Parryable", 0.45)
+		task.delay(0.45, function()
+			if activeBoss and activeBoss.State == "Combat" then
+				castControlledSpear(boss)
 			end
 		end)
-		-- Golpe 2: Windup 0.72s ROJO IMBLOQUEABLE + círculo rojo en el suelo -> Aplastamiento Vertical
-		task.delay(1.10, function()
-			if not activeBoss or activeBoss.State ~= "Combat" then return end
-			flashParryWindow(boss, "Heavy", 0.72)
-			local slamPos = Vector3.new(boss.Root.Position.X, boss.FloorY + 0.25, boss.Root.Position.Z) + boss.Root.CFrame.LookVector * 8.5
-			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "GroundTelegraph", Position = slamPos, Radius = 24.0, Duration = 0.72 })
-		end)
-		task.delay(1.82, function()
-			if not activeBoss or activeBoss.State ~= "Combat" then return end
-			local stun = activeBoss.Model:GetAttribute("StunUntil")
-			if type(stun) == "number" and os.clock() < stun then return end
-			spawnGroundSlamWave(boss)
-			if boss.Phase == 2 and targetRoot.Parent then
-				castAbyssPillars(boss, targetRoot)
-			end
-		end)
-	elseif chosen == "ColossalSweep" then
-		boss.AttackDuration = 1.30
-		-- Windup 0.55s Amarillo/Blanco Parryable
+	elseif chosen == "SyncCombo" then
+		boss.AttackDuration = 1.75
 		flashParryWindow(boss, "Parryable", 0.55)
+		local snakeHits: { [Player]: boolean } = {}
+		local iwiaHits: { [Player]: boolean } = {}
 		task.delay(0.55, function()
 			if not activeBoss or activeBoss.State ~= "Combat" then return end
-			local stun = activeBoss.Model:GetAttribute("StunUntil")
-			if type(stun) == "number" and os.clock() < stun then return end
-			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SlashArc", CFrame = boss.Root.CFrame, Style = "HorizontalRL", Theme = "Iwia", Scale = 2.1 })
-			spawnBurstFX(boss.Root.Position + boss.Root.CFrame.LookVector * 9, Color3.fromRGB(255, 190, 60), Color3.fromRGB(30, 15, 35), 28, 24, 1.4)
+			Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "SlashArc", CFrame = boss.Root.CFrame, Style = "HorizontalRL", Theme = "Iwia", Scale = 1.9 })
 			for _, plr in ipairs(Players:GetPlayers()) do
-				local ch = plr.Character
-				local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if r and isPointInZone(r.Position, boss.ArenaZone) and (r.Position - boss.Root.Position).Magnitude <= 22.0 then
-					CombatService.ResolveIncomingEnemyHit(plr, boss.Model, BASE_DMG, false)
+				local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if r and isPointInZone(r.Position, boss.ArenaZone) then
+					if (r.Position - boss.Root.Position).Magnitude <= 20.0 then
+						if dealIwiaHit(boss, plr, math.floor(BASE_DMG * 0.88), false, true) then
+							iwiaHits[plr] = true
+						end
+					end
+					if anacondaRoot and anacondaRoot.Parent and (r.Position - anacondaRoot.Position).Magnitude <= 18.0 then
+						-- Serpiente SIEMPRE bloqueable (isUnblockable = false)
+						if CombatService.ResolveIncomingEnemyHit(plr, activeAnaconda or boss.Model, math.floor(BASE_DMG * 0.55), false) then
+							applyNormalPoison(plr)
+							snakeHits[plr] = true
+						end
+					end
+					if iwiaHits[plr] and snakeHits[plr] then
+						vampirismUntil = os.clock() + 6.0
+						notifyArena(boss.ArenaZone, "🩸 ¡Golpe combinado de Iwia y la Anaconda! Iwia obtiene VAMPIRISMO por 6 s.", false)
+					end
 				end
 			end
-			if boss.Phase == 2 and targetRoot.Parent then
-				castAbyssPillars(boss, targetRoot)
-			end
 		end)
-	elseif chosen == "VerticalSlam" then
-		boss.AttackDuration = 1.55
-		-- Windup 0.75s ROJO IMBLOQUEABLE + círculo rojo en suelo
-		flashParryWindow(boss, "Heavy", 0.75)
-		local slamPos = Vector3.new(boss.Root.Position.X, boss.FloorY + 0.25, boss.Root.Position.Z) + boss.Root.CFrame.LookVector * 8.5
-		Remotes.Get("EnemyVFX"):FireAllClients({ Kind = "GroundTelegraph", Position = slamPos, Radius = 24.0, Duration = 0.75 })
-		task.delay(0.75, function()
-			if not activeBoss or activeBoss.State ~= "Combat" then return end
-			local stun = activeBoss.Model:GetAttribute("StunUntil")
-			if type(stun) == "number" and os.clock() < stun then return end
-			spawnGroundSlamWave(boss)
-			if boss.Phase == 2 and targetRoot.Parent then
-				task.delay(0.30, function()
-					if activeBoss and activeBoss.State == "Combat" and targetRoot.Parent then
-						castAbyssPillars(boss, targetRoot)
-					end
-				end)
-			end
-		end)
-	elseif chosen == "RangedPunish" then
-		boss.AttackDuration = 1.75
-		castAbyssPillars(boss, targetRoot)
-		task.delay(0.50, function()
-			if activeBoss and activeBoss.State == "Combat" and targetRoot.Parent then
-				flashParryWindow(boss, "Parryable", 0.45)
-				task.delay(0.45, function()
-					if activeBoss and activeBoss.State == "Combat" and targetRoot.Parent then
-						castArcaneProjectiles(boss, targetRoot)
-					end
-				end)
-			end
-		end)
-	elseif chosen == "AbyssPillars" then
-		boss.AttackDuration = 1.45
-		castAbyssPillars(boss, targetRoot)
-	elseif chosen == "ArcaneProjectiles" then
-		boss.AttackDuration = 1.25
+	elseif chosen == "VenomSpray" then
+		boss.AttackDuration = 1.35
+		local sprayCenter = if anacondaRoot and anacondaRoot.Parent then anacondaRoot.Position else targetRoot.Position
+		castAnacondaVenomSpray(boss, sprayCenter)
+	elseif chosen == "JungleSpray" then
+		boss.AttackDuration = 1.65
 		flashParryWindow(boss, "Parryable", 0.50)
-		task.delay(0.50, function()
-			if activeBoss and activeBoss.State == "Combat" and targetRoot.Parent then
-				castArcaneProjectiles(boss, targetRoot)
+		castJungleVenomSpray(boss)
+	elseif chosen == "SpectralStalk" then
+		boss.AttackDuration = 1.60
+		invisibleUntil = now + 5.5
+		setIwiaInvisibility(boss, true)
+		notifyArena(boss.ArenaZone, "👁 Iwia se vuelve INVISIBLE — ¡sigue sus estelas brillantes!", false)
+		task.delay(1.1, function()
+			if not activeBoss or activeBoss.State ~= "Combat" then return end
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if r and (r.Position - boss.Root.Position).Magnitude <= 16.5 then
+					dealIwiaHit(boss, plr, math.floor(BASE_DMG * 0.92), false, true)
+				end
 			end
 		end)
 	end
 
 	local speedMult = if boss.Phase == 2 then (BOSS_STATS.Profile.RageSpeedMult or 1.15) else 1.0
 	boss.AttackDuration = boss.AttackDuration / speedMult
-	boss.NextAttackTime = now + (boss.AttackDuration + 1.05) * (cdMult / speedMult)
+	boss.NextAttackTime = now + (boss.AttackDuration + 1.0) * (cdMult / speedMult)
 end
 
 local function stepBoss(dt: number)
@@ -1065,6 +1553,8 @@ local function stepBoss(dt: number)
 			boss.Root.Anchored = false
 			pcall(function() boss.Root:SetNetworkOwner(nil) end)
 			boss.NextAttackTime = now + 0.75
+			nextSupayFluteAt = now + math.random(24, 34)
+			spawnAnaconda(boss)
 		end
 		return
 	end
@@ -1103,7 +1593,63 @@ local function stepBoss(dt: number)
 	end
 	BossAdaptiveAI.ApplyMultiplayerScaling(adaptiveTracker, boss.Model, boss.Humanoid, MAX_HP, playersInRoom)
 	if boss.Phase == 2 then
-		BossAdaptiveAI.ActivateRageAura(adaptiveTracker, boss.Model, Color3.fromRGB(255, 130, 32))
+		BossAdaptiveAI.ActivateRageAura(adaptiveTracker, boss.Model, Color3.fromRGB(45, 245, 225))
+		if activeAnaconda and activeAnaconda.Parent then
+			killAnacondaForSoul(boss)
+		end
+		if isIwiaInvisible and now >= invisibleUntil then
+			setIwiaInvisibility(boss, false)
+		end
+	elseif anacondaRoot and anacondaRoot.Parent then
+		-- IA de la Anaconda en Fase 1: alterna Modo Protección (buff -22% daño a Iwia) y Modo Cacería (ataque independiente)
+		if now >= nextAnacondaModeSwitch then
+			nextAnacondaModeSwitch = now + math.random(14, 18)
+			if anacondaMode == "Guard" then
+				anacondaMode = "Hunt"
+				boss.Model:SetAttribute("IwiaGuardActive", false)
+				notifyArena(boss.ArenaZone, "🐍 La Anaconda se separa de Iwia — ¡MODO CACERÍA! (sus ataques son bloqueables).", false)
+			else
+				anacondaMode = "Guard"
+				boss.Model:SetAttribute("IwiaGuardActive", true)
+				notifyArena(boss.ArenaZone, "🐍 La Anaconda regresa junto a Iwia — ¡MODO PROTECCIÓN! (Iwia resiste más daño).", false)
+			end
+		end
+
+		local goalPos: Vector3
+		if anacondaMode == "Guard" then
+			local ang = now * 1.4
+			goalPos = Vector3.new(boss.Root.Position.X + math.cos(ang) * 9.0, boss.FloorY + 2.2, boss.Root.Position.Z + math.sin(ang) * 9.0)
+		else
+			goalPos = Vector3.new(targetRoot.Position.X, boss.FloorY + 2.2, targetRoot.Position.Z)
+		end
+		local curPos = anacondaRoot.Position
+		local deltaA = Vector3.new(goalPos.X - curPos.X, 0, goalPos.Z - curPos.Z)
+		local snakeSpeed = if anacondaMode == "Hunt" then 21.0 else 18.0
+		if deltaA.Magnitude > 1.5 then
+			local stepPos = curPos + deltaA.Unit * math.min(deltaA.Magnitude, snakeSpeed * dt)
+			anacondaRoot.CFrame = CFrame.lookAt(Vector3.new(stepPos.X, boss.FloorY + 2.2, stepPos.Z), Vector3.new(targetRoot.Position.X, boss.FloorY + 2.2, targetRoot.Position.Z))
+		end
+
+		-- Ataque cuerpo a cuerpo / veneno de la Anaconda (NUNCA imbloqueable: isUnblockable = false)
+		if now >= nextAnacondaAttack then
+			local distSnake = (targetRoot.Position - anacondaRoot.Position).Magnitude
+			if distSnake <= 11.5 then
+				nextAnacondaAttack = now + 2.4
+				local hit = CombatService.ResolveIncomingEnemyHit(targetPlr, activeAnaconda or boss.Model, math.floor(BASE_DMG * 0.52), false)
+				if hit then
+					applyNormalPoison(targetPlr)
+				end
+			elseif anacondaMode == "Hunt" and distSnake <= 24.0 then
+				nextAnacondaAttack = now + 4.8
+				castAnacondaVenomSpray(boss, targetRoot.Position)
+			end
+		end
+	end
+
+	-- Ambiente de lore cruzado: ocasionalmente suena a lo lejos la flauta de Supay
+	if now >= nextSupayFluteAt then
+		nextSupayFluteAt = now + math.random(28, 40)
+		playDistantSupayFlute(boss.Root)
 	end
 
 	local distToPlayer = (targetRoot.Position - boss.Root.Position).Magnitude
@@ -1212,6 +1758,7 @@ local function stepBoss(dt: number)
 end
 
 function BossService.Init()
+	ensureJunglePoisonLoop()
 	task.defer(function()
 		spawnArchonBoss()
 		if not heartbeatConn then

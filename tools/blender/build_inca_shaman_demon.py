@@ -102,17 +102,17 @@ def make_material(name, base_rgb, roughness=0.65, metallic=0.05, emission_rgb=No
 
 def build_materials():
     return {
-        "demon_skin": make_material("Mat_DemonSkin", (0.14, 0.12, 0.13), roughness=0.68, metallic=0.06, mode="sinew", seed=71),
-        "bone_skull": make_material("Mat_BoneSkull", (0.76, 0.72, 0.62), roughness=0.52, metallic=0.05, mode="bone", seed=72),
-        "horn_dark": make_material("Mat_HornDark", (0.20, 0.16, 0.13), roughness=0.48, metallic=0.10, mode="bone", seed=73),
-        "inca_red": make_material("Mat_IncaRed", (0.58, 0.07, 0.08), roughness=0.78, metallic=0.02, mode="weave", seed=74),
-        "inca_crimson_dark": make_material("Mat_IncaCrimsonDark", (0.34, 0.04, 0.06), roughness=0.82, metallic=0.02, mode="weave", seed=75),
-        "inca_gold": make_material("Mat_IncaGold", (0.85, 0.65, 0.18), roughness=0.28, metallic=0.88, mode="flat", seed=76),
-        "spanish_steel": make_material("Mat_SpanishSteel", (0.76, 0.78, 0.82), roughness=0.22, metallic=0.94, mode="flat", seed=77),
-        "spanish_brass": make_material("Mat_SpanishBrass", (0.78, 0.58, 0.20), roughness=0.30, metallic=0.88, mode="flat", seed=78),
-        "leather_grip": make_material("Mat_LeatherGrip", (0.22, 0.06, 0.05), roughness=0.72, metallic=0.05, mode="weave", seed=79),
-        "eye_glow": make_material("Mat_EyeGlow", (1.0, 0.35, 0.08), roughness=0.15, metallic=0.0, emission_rgb=(1.0, 0.32, 0.05), emission_strength=6.0, mode="flat", seed=80),
-        "tattoo_glow": make_material("Mat_TattooGlow", (0.98, 0.22, 0.08), roughness=0.20, metallic=0.0, emission_rgb=(1.0, 0.28, 0.08), emission_strength=4.5, mode="flat", seed=81),
+        "demon_skin": make_material("Mat_DemonSkin", (0.16, 0.11, 0.13), roughness=0.62, metallic=0.08, mode="sinew", seed=71),
+        "bone_skull": make_material("Mat_BoneSkull", (0.86, 0.80, 0.68), roughness=0.48, metallic=0.05, mode="bone", seed=72),
+        "horn_dark": make_material("Mat_HornDark", (0.16, 0.12, 0.10), roughness=0.44, metallic=0.14, mode="bone", seed=73),
+        "inca_red": make_material("Mat_IncaRed", (0.76, 0.06, 0.08), roughness=0.70, metallic=0.04, mode="weave", seed=74),
+        "inca_crimson_dark": make_material("Mat_IncaCrimsonDark", (0.44, 0.03, 0.06), roughness=0.76, metallic=0.04, mode="weave", seed=75),
+        "inca_gold": make_material("Mat_IncaGold", (0.96, 0.72, 0.16), roughness=0.24, metallic=0.92, mode="flat", seed=76),
+        "spanish_steel": make_material("Mat_SpanishSteel", (0.82, 0.84, 0.88), roughness=0.20, metallic=0.95, mode="flat", seed=77),
+        "spanish_brass": make_material("Mat_SpanishBrass", (0.90, 0.66, 0.18), roughness=0.26, metallic=0.90, mode="flat", seed=78),
+        "leather_grip": make_material("Mat_LeatherGrip", (0.28, 0.07, 0.05), roughness=0.68, metallic=0.06, mode="weave", seed=79),
+        "eye_glow": make_material("Mat_EyeGlow", (1.0, 0.42, 0.06), roughness=0.15, metallic=0.0, emission_rgb=(1.0, 0.36, 0.04), emission_strength=7.5, mode="flat", seed=80),
+        "tattoo_glow": make_material("Mat_TattooGlow", (1.0, 0.28, 0.06), roughness=0.20, metallic=0.0, emission_rgb=(1.0, 0.30, 0.06), emission_strength=6.0, mode="flat", seed=81),
     }
 
 
@@ -268,22 +268,34 @@ def build_head_and_eyes(mats):
         ]
         horn_rads = [0.105, 0.095, 0.08, 0.062, 0.042, 0.018]
         add_tube_path(bm, horn_pts, horn_rads, segs=8, mat_idx=1)
-        # Golden Inca horn rings
-        for ring_i in (1, 2):
+        # Golden Inca horn rings + crimson war-cloth bands
+        for ring_i in (1, 2, 3):
             hp = horn_pts[ring_i]
-            add_box(bm, hp, (0.05, 0.19, 0.19), (0, s * 0.15, 0), mat_idx=2)
+            add_box(bm, hp, (0.055, 0.20 - ring_i * 0.02, 0.20 - ring_i * 0.02), (0, s * 0.15, 0), mat_idx=2)
+        add_box(bm, horn_pts[1], (0.03, 0.21, 0.05), (0.3, s * 0.2, 0), mat_idx=3)
+        # Hanging Inca gold ear-discs (Orejeras ceremoniales) + dangling tassels
+        add_box(bm, (s * 0.22, -0.02, 2.34), (0.04, 0.13, 0.13), (0, 0, s * 0.25), mat_idx=2)
+        add_box(bm, (s * 0.23, -0.02, 2.20), (0.035, 0.05, 0.14), (0, 0, s * 0.12), mat_idx=3)
 
-    # Golden Inca Solar Forehead Crest (Inti sun disk + stepped chakana crown + crimson feather plume)
-    add_box(bm, (0.0, -0.13, 2.58), (0.16, 0.04, 0.14), (0.25, 0, 0), mat_idx=2)
-    add_box(bm, (0.0, -0.14, 2.67), (0.10, 0.04, 0.08), (0.20, 0, 0), mat_idx=2)
-    for ang_deg in (-55, -28, 0, 28, 55):
+    # Grand Golden Inca Solar Forehead Crest (Inti sun disk + stepped Chakana crown + layered condor plumes)
+    add_box(bm, (0.0, -0.14, 2.58), (0.20, 0.045, 0.16), (0.25, 0, 0), mat_idx=2)
+    add_box(bm, (0.0, -0.155, 2.68), (0.14, 0.045, 0.10), (0.20, 0, 0), mat_idx=2)
+    add_box(bm, (0.0, -0.165, 2.60), (0.08, 0.04, 0.08), (0.25, 0, math.radians(45)), mat_idx=3)  # central crimson gem
+    for ang_deg in (-68, -45, -22, 0, 22, 45, 68):
         a = math.radians(ang_deg)
-        rx = math.sin(a) * 0.16
-        rz = math.cos(a) * 0.16
-        add_box(bm, (rx, -0.10, 2.66 + rz * 0.75), (0.035, 0.03, 0.15), (0.15, a, 0), mat_idx=2)
-    # Red shamanic crest feathers behind crown
-    for s in (-1, 0, 1):
-        add_box(bm, (s * 0.07, 0.02, 2.82), (0.05, 0.03, 0.24), (-0.28, s * 0.22, 0), mat_idx=3)
+        rx = math.sin(a) * 0.19
+        rz = math.cos(a) * 0.19
+        ray_h = 0.22 if ang_deg == 0 else (0.19 if abs(ang_deg) <= 22 else 0.15)
+        add_box(bm, (rx, -0.11, 2.66 + rz * 0.78), (0.036, 0.03, ray_h), (0.15, a, 0), mat_idx=2)
+    # Layered crimson & obsidian condor headdress plumes behind crown
+    for ang_deg in (-42, -21, 0, 21, 42):
+        a = math.radians(ang_deg)
+        px = math.sin(a) * 0.18
+        pz = math.cos(a) * 0.12
+        mat_p = 3 if (ang_deg // 21) % 2 == 0 else 1
+        add_box(bm, (px, 0.03, 2.78 + pz), (0.055, 0.03, 0.34), (-0.28, a * 0.85, 0), mat_idx=mat_p)
+        # Gold feather tip
+        add_box(bm, (px * 1.15, 0.07, 2.94 + pz), (0.045, 0.028, 0.06), (-0.28, a * 0.85, 0), mat_idx=2)
 
     head_obj = finalize_mesh(
         "Head",
@@ -321,24 +333,32 @@ def build_upper_torso_and_tattoos(mats):
         # Dorsal spine ridge
         add_box(bm, (0.0, 0.22, rz + 0.06), (0.06, 0.12, 0.08), (0.35, 0, 0), mat_idx=0)
 
-    # Golden Inca Pectoral Collar (engraved ceremonial sun gorget)
-    add_box(bm, (0.0, -0.22, 2.16), (0.48, 0.07, 0.13), (0.22, 0, 0), mat_idx=2)
-    add_box(bm, (0.0, -0.24, 2.04), (0.24, 0.06, 0.14), (0.10, 0, 0), mat_idx=2)
-    # Central crimson jewel medallion on pectoral
-    add_box(bm, (0.0, -0.265, 2.08), (0.11, 0.04, 0.11), (0.10, 0, math.radians(45)), mat_idx=1)
+    # Ornate Golden Inca Pectoral Collar (stepped ceremonial Inti gorget + dangling gold/crimson tassels)
+    add_box(bm, (0.0, -0.22, 2.16), (0.52, 0.075, 0.14), (0.22, 0, 0), mat_idx=2)
+    add_box(bm, (0.0, -0.245, 2.04), (0.28, 0.065, 0.15), (0.10, 0, 0), mat_idx=2)
+    add_box(bm, (0.0, -0.27, 2.08), (0.12, 0.045, 0.12), (0.10, 0, math.radians(45)), mat_idx=1)
+    for ti in (-2, -1, 1, 2):
+        add_box(bm, (ti * 0.10, -0.24, 2.06), (0.03, 0.03, 0.11), (0.14, 0, 0), mat_idx=2)
 
-    # Red Shamanic Shoulder Drapes / Mantle (predominantly crimson red with gold trim)
+    # Ornate Layered Inca Pauldrons + Bone Spikes + Flowing Tattered Crimson Shaman Mantle
     for s in (-1, 1):
-        add_box(bm, (s * 0.38, 0.0, 2.20), (0.22, 0.34, 0.09), (0.08, s * 0.28, 0), mat_idx=1)
-        add_box(bm, (s * 0.44, 0.02, 2.13), (0.10, 0.30, 0.06), (0.08, s * 0.45, 0), mat_idx=2)
-        # Hanging crimson ritual shoulder ribbons down back
-        add_box(bm, (s * 0.22, 0.23, 1.82), (0.14, 0.05, 0.68), (-0.12, s * 0.08, 0), mat_idx=1)
-        add_box(bm, (s * 0.22, 0.26, 1.50), (0.15, 0.055, 0.08), (-0.12, s * 0.08, 0), mat_idx=2)
+        # Upper crimson & gold tiered pauldron
+        add_box(bm, (s * 0.40, 0.0, 2.22), (0.26, 0.38, 0.11), (0.08, s * 0.30, 0), mat_idx=1)
+        add_box(bm, (s * 0.47, 0.01, 2.15), (0.14, 0.34, 0.08), (0.08, s * 0.48, 0), mat_idx=2)
+        add_box(bm, (s * 0.42, -0.02, 2.28), (0.16, 0.12, 0.06), (0.05, s * 0.22, 0), mat_idx=2)
+        # Protruding curved demon shoulder spike
+        add_box(bm, (s * 0.50, 0.04, 2.32), (0.06, 0.06, 0.22), (-0.25, s * 0.55, 0), mat_idx=3)
+        # Layered crimson ritual cape ribbons down back
+        add_box(bm, (s * 0.22, 0.24, 1.78), (0.18, 0.055, 0.82), (-0.14, s * 0.10, 0), mat_idx=1)
+        add_box(bm, (s * 0.24, 0.29, 1.38), (0.19, 0.06, 0.10), (-0.14, s * 0.10, 0), mat_idx=2)
+    # Central tattered crimson shaman back-banner
+    add_box(bm, (0.0, 0.26, 1.72), (0.22, 0.05, 0.92), (-0.16, 0, 0), mat_idx=1)
+    add_box(bm, (0.0, 0.32, 1.28), (0.23, 0.055, 0.10), (-0.16, 0, 0), mat_idx=2)
 
     torso_obj = finalize_mesh(
         "UpperTorso",
         bm,
-        [mats["demon_skin"], mats["inca_red"], mats["inca_gold"]],
+        [mats["demon_skin"], mats["inca_red"], mats["inca_gold"], mats["bone_skull"]],
         pivot=(0.0, 0.0, 1.52),
     )
 
@@ -376,15 +396,21 @@ def build_lower_torso(mats):
         ring_ellipse((0.0, 0.01, 1.50), 0.28, 0.21, 12),
     ]
     add_loft(bm, belt_rings, mat_idx=1)
-    # Golden geometric belt buckle & studs
-    add_box(bm, (0.0, -0.23, 1.43), (0.18, 0.06, 0.15), (0, 0, 0), mat_idx=3)
+    # Golden geometric belt buckle (Chakana puma relief) & side ritual bone charms
+    add_box(bm, (0.0, -0.235, 1.43), (0.21, 0.07, 0.17), (0, 0, 0), mat_idx=3)
+    add_box(bm, (0.0, -0.26, 1.43), (0.10, 0.04, 0.10), (0, 0, math.radians(45)), mat_idx=1)
     for s in (-1, 1):
-        add_box(bm, (s * 0.22, -0.15, 1.43), (0.08, 0.06, 0.09), (0, 0, s * 0.6), mat_idx=3)
+        add_box(bm, (s * 0.23, -0.15, 1.43), (0.09, 0.07, 0.11), (0, 0, s * 0.6), mat_idx=3)
+        # Hanging shamanic fetish charm & gold beads at hip
+        add_box(bm, (s * 0.28, -0.18, 1.24), (0.055, 0.055, 0.18), (0.1, s * -0.15, 0), mat_idx=3)
 
-    # Front & Back long crimson loincloth panels (predominant red!)
-    add_box(bm, (0.0, -0.22, 1.00), (0.26, 0.055, 0.74), (-0.08, 0, 0), mat_idx=1)
-    add_box(bm, (0.0, -0.25, 0.68), (0.27, 0.06, 0.09), (-0.08, 0, 0), mat_idx=3)  # gold hem
-    add_box(bm, (0.0, -0.245, 0.98), (0.13, 0.06, 0.13), (-0.08, math.radians(45), 0), mat_idx=3)  # centered gold Inca diamond
+    # Front & Back long crimson loincloth panels (predominant red with Inca Tocapu gold trim!)
+    add_box(bm, (0.0, -0.22, 0.98), (0.28, 0.058, 0.78), (-0.08, 0, 0), mat_idx=1)
+    add_box(bm, (0.0, -0.255, 0.64), (0.30, 0.065, 0.10), (-0.08, 0, 0), mat_idx=3)  # gold hem
+    add_box(bm, (0.0, -0.248, 0.98), (0.16, 0.065, 0.16), (-0.08, math.radians(45), 0), mat_idx=3)  # gold Inca diamond
+    add_box(bm, (0.0, -0.255, 0.98), (0.08, 0.065, 0.08), (-0.08, 0, 0), mat_idx=2)
+    for s in (-1, 1):
+        add_box(bm, (s * 0.125, -0.225, 0.98), (0.032, 0.062, 0.72), (-0.08, 0, 0), mat_idx=3)  # vertical gold border trim
 
     # Layered lateral red war-skirt panels (tattered dark crimson + bright Inca red + gold borders)
     for s in (-1, 1):
@@ -454,6 +480,103 @@ def build_arm(side, mats):
         pivot=(s * 0.58, -0.02, 1.66),
     )
     return upper_obj, lower_obj
+
+
+def build_phase2_music_arms_and_flute(mats):
+    """
+    Phase II Awakening: Second pair of demonic arms emerging from mid-ribcage,
+    holding an Andean Pan Flute (Rondador) carved from bone, gold, and crimson cord.
+    Hidden in Phase I (Transparency=1 in Luau) and revealed in Phase II.
+    """
+    objs = []
+    for s in (-1, 1):
+        prefix = "Left" if s < 0 else "Right"
+        bm = bmesh.new()
+        pts = [
+            (s * 0.28, -0.02, 1.82),
+            (s * 0.44, -0.10, 1.74),
+            (s * 0.40, -0.25, 1.86),
+            (s * 0.24, -0.37, 2.04),
+            (s * 0.16, -0.41, 2.11),
+        ]
+        add_tube_path(bm, pts, [0.105, 0.092, 0.078, 0.068, 0.056], segs=7, mat_idx=0)
+        # Golden Inca armband & red wrap
+        add_tube_path(bm, [(s * 0.41, -0.17, 1.79), (s * 0.36, -0.27, 1.90)], [0.092, 0.084], segs=7, mat_idx=1)
+        add_tube_path(bm, [(s * 0.31, -0.32, 1.96), (s * 0.25, -0.37, 2.03)], [0.082, 0.076], segs=7, mat_idx=2)
+        # Clawed hand holding the side of the Pan Flute
+        add_box(bm, (s * 0.15, -0.42, 2.12), (0.08, 0.09, 0.10), (0.15, 0, s * -0.25), mat_idx=0)
+        for fi in range(3):
+            add_box(bm, (s * (0.12 + fi * 0.018), -0.46, 2.13 + (fi - 1) * 0.022), (0.02, 0.06, 0.02), (0, 0, 0), mat_idx=3)
+
+        arm_obj = finalize_mesh(
+            f"{prefix}MusicArm",
+            bm,
+            [mats["demon_skin"], mats["inca_red"], mats["inca_gold"], mats["horn_dark"]],
+            pivot=(s * 0.28, -0.02, 1.82),
+        )
+        objs.append(arm_obj)
+
+    # Andean Pan Flute (Rondador): 11 graded bone/reed pipes + crimson cord + condor-wing gold guards + hanging tassels
+    bm_flute = bmesh.new()
+    bm_runes = bmesh.new()
+    num_pipes = 11
+    flute_y = -0.44
+    top_z = 2.23
+    for i in range(num_pipes):
+        t = i / (num_pipes - 1)
+        px = -0.165 + t * 0.33
+        pipe_len = 0.40 - t * 0.19
+        bot_z = top_z - pipe_len
+        add_tube_path(
+            bm_flute,
+            [(px, flute_y, top_z), (px, flute_y, bot_z)],
+            [0.016, 0.014],
+            segs=6,
+            mat_idx=0,
+        )
+        # Gold mouth collar at top
+        add_tube_path(
+            bm_flute,
+            [(px, flute_y, top_z + 0.006), (px, flute_y, top_z - 0.022)],
+            [0.019, 0.019],
+            segs=6,
+            mat_idx=2,
+        )
+        # Glowing rune ring on alternating pipes
+        if i % 2 == 0:
+            add_tube_path(
+                bm_runes,
+                [(px, flute_y, top_z - 0.07), (px, flute_y, top_z - 0.095)],
+                [0.020, 0.020],
+                segs=6,
+                mat_idx=0,
+            )
+
+    # Ornate cross-bars (crimson weave + gold Inca stepped binding + condor wing side-caps)
+    add_box(bm_flute, (0.0, flute_y, top_z - 0.055), (0.37, 0.048, 0.036), (0, 0, 0), mat_idx=1)
+    add_box(bm_flute, (0.0, flute_y, top_z - 0.145), (0.35, 0.046, 0.028), (0, 0.14, 0), mat_idx=2)
+    for s in (-1, 1):
+        add_box(bm_flute, (s * 0.19, flute_y, top_z - 0.08), (0.04, 0.055, 0.14), (0, s * -0.25, 0), mat_idx=2)
+        # Hanging crimson ritual tassel from flute ends
+        add_box(bm_flute, (s * 0.18, flute_y, top_z - 0.22), (0.032, 0.032, 0.14), (0, 0, 0), mat_idx=1)
+    # Central glowing Chakana emblem on the flute
+    add_box(bm_runes, (0.0, flute_y - 0.026, top_z - 0.10), (0.075, 0.016, 0.026), (0, 0, 0), mat_idx=0)
+    add_box(bm_runes, (0.0, flute_y - 0.026, top_z - 0.10), (0.026, 0.016, 0.075), (0, 0, 0), mat_idx=0)
+
+    flute_obj = finalize_mesh(
+        "PanFlute",
+        bm_flute,
+        [mats["bone_skull"], mats["inca_red"], mats["inca_gold"]],
+        pivot=(0.0, flute_y, top_z - 0.10),
+    )
+    runes_obj = finalize_mesh(
+        "PanFluteRunes_Emissive",
+        bm_runes,
+        [mats["tattoo_glow"]],
+        pivot=(0.0, flute_y, top_z - 0.10),
+    )
+    objs.extend([flute_obj, runes_obj])
+    return objs
 
 
 def build_spanish_colonial_sword(mats):
@@ -615,6 +738,7 @@ def build_all():
 
     guard, blade = build_spanish_colonial_sword(mats)
     objs.extend([guard, blade])
+    objs.extend(build_phase2_music_arms_and_flute(mats))
     objs.extend(build_tail(mats))
 
     # Normalize height to exact 3.15 m with Z=0 at feet

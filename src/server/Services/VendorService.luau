@@ -84,6 +84,14 @@ local CATALOG: { [string]: { ShopItem } } = {
 			Category = "Potions",
 			Color = { 240, 165, 43 },
 		},
+		{
+			Id = "jungle_antidote",
+			Name = "Antídoto Selvático",
+			Description = "Objeto consumible: cura el Veneno Selvático de Iwia y recupera +15 HP.",
+			Price = 95,
+			Category = "Potions",
+			Color = { 45, 235, 165 },
+		},
 	},
 	Weapons = {
 		{
@@ -416,6 +424,22 @@ local function giveConsumablePotion(player: Player, itemId: string, toolName: st
 				Text = "¡Furia Andina activa! +30% daño con espada por 20 s",
 				Success = true,
 			})
+		elseif itemId == "jungle_antidote" then
+			player:SetAttribute("JunglePoison", false)
+			player:SetAttribute("IwiaPoisonEnd", 0)
+			local root = char:FindFirstChild("HumanoidRootPart")
+			if root then
+				local fx = root:FindFirstChild("JunglePoisonFX")
+				if fx then
+					fx:Destroy()
+				end
+			end
+			hum.Health = math.min(hum.MaxHealth, hum.Health + 15)
+			emitPotionBurst(char, Color3.fromRGB(45, 245, 175), Color3.fromRGB(140, 255, 245))
+			notify:FireClient(player, {
+				Text = "¡Antídoto Selvático consumido! Purificaste el Veneno Selvático (+15 HP)",
+				Success = true,
+			})
 		end
 
 		PlayerDataService.AddPotion(player, itemId, -1)
@@ -437,6 +461,7 @@ function VendorService.RestoreSavedPotions(player: Player)
 	local potionDefs = {
 		{ Id = "minor_heal", Name = "Poción de Curación Menor", Color = Color3.fromRGB(230, 50, 50) },
 		{ Id = "andean_fury", Name = "Elixir de Furia Andina", Color = Color3.fromRGB(240, 165, 43) },
+		{ Id = "jungle_antidote", Name = "Antídoto Selvático", Color = Color3.fromRGB(45, 235, 165) },
 	}
 	for _, pDef in ipairs(potionDefs) do
 		local savedCount = math.clamp(math.floor(tonumber(data.Potions[pDef.Id]) or 0), 0, 10)
@@ -667,6 +692,13 @@ local function handlePurchase(player: Player, rawItemId: unknown)
 		giveConsumablePotion(player, item.Id, item.Name, Color3.fromRGB(240, 165, 43))
 		notify:FireClient(player, {
 			Text = "Compraste Elixir de Furia Andina (guardado en tu inventario).",
+			Success = true,
+		})
+	elseif item.Id == "jungle_antidote" then
+		PlayerDataService.AddPotion(player, item.Id, 1)
+		giveConsumablePotion(player, item.Id, item.Name, Color3.fromRGB(45, 235, 165))
+		notify:FireClient(player, {
+			Text = "Compraste Antídoto Selvático (cura el Veneno Selvático de Iwia).",
 			Success = true,
 		})
 	elseif item.Id == "blessed_edge" then

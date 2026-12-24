@@ -668,7 +668,9 @@ function ProgressionService.Init()
 		local now = os.clock()
 		for plr, prog in pairs(dataByPlayer) do
 			if prog.Stamina < prog.MaxStamina and (now - prog.LastStaminaSpend) >= 0.65 then
-				prog.Stamina = math.min(prog.MaxStamina, prog.Stamina + computeStaminaRegen(prog) * dt)
+				local curseStacks = math.max(0, math.floor(tonumber(plr:GetAttribute("AbyssCurseStacks")) or 0))
+				local curseRegenMult = math.max(0.45, 1.0 - 0.10 * curseStacks)
+				prog.Stamina = math.min(prog.MaxStamina, prog.Stamina + computeStaminaRegen(prog) * curseRegenMult * dt)
 				plr:SetAttribute("Stamina", math.floor(prog.Stamina))
 			end
 		end

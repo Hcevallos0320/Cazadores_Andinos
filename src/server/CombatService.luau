@@ -920,11 +920,19 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 		return false
 	end
 
-	-- Pipeline centralizado de daño entrante: varianza 0.92..1.08 + defensa tope 55% + HyperArmor
+	-- Pipeline centralizado de daño entrante: varianza 0.92..1.08 + defensa tope 55% + HyperArmor + Maldición del Abismo
 	local defReduction = ProgressionService.GetDefenseReduction(player)
 	local hasHyperArmor = (now < st.HyperArmorEnd and st.HyperArmorDef > 0)
 	local extraHA = if hasHyperArmor then st.HyperArmorDef else 0
 	local effectiveDamage = CombatBalanceConfig.ComputeIncomingPlayerDamage(rawDamage, defReduction, extraHA)
+	local curseStacks = math.max(0, math.floor(tonumber(player:GetAttribute("AbyssCurseStacks")) or 0))
+	if curseStacks > 0 then
+		effectiveDamage = math.floor(effectiveDamage * (1.0 + 0.10 * curseStacks) + 0.5)
+	end
+	local spearDebuffEnd = tonumber(player:GetAttribute("IwiaSpearDebuffEnd")) or 0
+	if now < spearDebuffEnd then
+		effectiveDamage = math.floor(effectiveDamage * 1.15 + 0.5)
+	end
 
 	-- 3. Bloqueo normal (solo funciona contra ataques bloqueables; los rojos pesados rompen guardia)
 	if st.IsBlocking and not isUnblockable then
@@ -982,6 +990,100 @@ function CombatService.ResolveIncomingEnemyHit(player: Player, demonModel: Model
 	end
 	hum:TakeDamage(effectiveDamage)
 	return hum.Health <= 0
+end
+
+local curseTokens: { [Player]: number } = {}
+
+-- Maldición del Abismo acumulable (hasta 5 cargas, 12 s):
+--   Cada carga: +10% daño recibido, -7% WalkSpeed y -10% regeneración de Stamina.
+--   Al llegar a 5 cargas detona "¡JUICIO DEL ABISMO!" (daño extra + rompe guardia).
+function CombatService.ApplyAbyssCurse(player: Player, addStacks: number, burstDamage: number?)
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not char or not hum or not root or hum.Health <= 0 then
+		return
+	end
+	if Config.IsInSafeZone(root.Position) or player:GetAttribute("DevGodMode") == true or char:GetAttribute("DevGodMode") == true then
+		return
+	end
+
+	local st = getState(player)
+	if os.clock() < st.DodgeIframeEnd then
+		return
+	end
+
+	local prev = math.max(0, math.floor(tonumber(player:GetAttribute("AbyssCurseStacks")) or 0))
+	local nextStacks = math.clamp(prev + math.max(1, math.floor(addStacks)), 1, 5)
+	local triggeredJudgment = (nextStacks >= 5)
+
+	if triggeredJudgment then
+		st.IsBlocking = false
+		local jDmg = math.max(25, math.floor(burstDamage or 48))
+		hum:TakeDamage(jDmg)
+		createImpactBurst(root.Position + Vector3.new(0, 1.5, 0), Color3.fromRGB(165, 18, 28), Color3.fromRGB(25, 12, 18), 26, 1.25)
+		Remotes.Get("CombatFeedback"):FireClient(player, {
+			Position = root.Position + Vector3.new(0, 3.6, 0),
+			Damage = jDmg,
+			IsCrit = true,
+			Label = string.format("¡JUICIO DEL ABISMO! -%d", jDmg),
+		})
+		nextStacks = 2
+	else
+		Remotes.Get("CombatFeedback"):FireClient(player, {
+			Position = root.Position + Vector3.new(0, 3.4, 0),
+			Damage = 0,
+			IsCrit = true,
+			Label = string.format("MALDICIÓN ×%d (+%d%% Daño)", nextStacks, nextStacks * 10),
+		})
+	end
+
+	local speedMult = math.max(0.60, 1.0 - 0.07 * nextStacks)
+	player:SetAttribute("AbyssCurseStacks", nextStacks)
+	player:SetAttribute("AbyssCurseSpeedMult", speedMult)
+
+	-- Aplicar ralentización inmediata manteniendo la velocidad base del arma
+	local baseMult = tonumber(player:GetAttribute("WeaponWalkSpeedMult")) or 1.0
+	if hum.WalkSpeed > 0 then
+		hum.WalkSpeed = math.max(8, 16 * baseMult * speedMult)
+	end
+
+	-- Aura oscura de ceniza en el jugador afectado
+	local ash = root:FindFirstChild("AbyssCurseAsh") :: ParticleEmitter?
+	if not ash then
+		local pe = Instance.new("ParticleEmitter")
+		pe.Name = "AbyssCurseAsh"
+		pe.Color = ColorSequence.new(Color3.fromRGB(48, 14, 18), Color3.fromRGB(190, 36, 28))
+		pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.25), NumberSequenceKeypoint.new(1, 0) })
+		pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1) })
+		pe.Lifetime = NumberRange.new(0.45, 0.85)
+		pe.Speed = NumberRange.new(1.5, 3.5)
+		pe.Parent = root
+		ash = pe
+	end
+	if ash then
+		ash.Rate = 8 + nextStacks * 7
+		ash.Enabled = true
+	end
+
+	local token = (curseTokens[player] or 0) + 1
+	curseTokens[player] = token
+	task.delay(12.0, function()
+		if curseTokens[player] ~= token then
+			return
+		end
+		player:SetAttribute("AbyssCurseStacks", 0)
+		player:SetAttribute("AbyssCurseSpeedMult", 1.0)
+		if ash and ash.Parent then
+			ash.Enabled = false
+		end
+		local curChar = player.Character
+		local curHum = curChar and curChar:FindFirstChildOfClass("Humanoid")
+		if curHum and curHum.Health > 0 then
+			local wMult = tonumber(player:GetAttribute("WeaponWalkSpeedMult")) or 1.0
+			curHum.WalkSpeed = 16 * wMult
+		end
+	end)
 end
 
 -- ============================================================================
@@ -1372,6 +1474,25 @@ function CombatService.PerformAttack(player: Player, rawComboStep: unknown)
 			local enemyRoot = enemyModel:FindFirstChild("HumanoidRootPart") :: BasePart?
 			if enemyHum and enemyRoot and enemyHum.Health > 0 then
 				damagedModels[enemyModel] = true
+
+				-- Postura de Parry del Mímico Oscuro (Réquiem del Ocaso)
+				local mimicParry = enemyModel:GetAttribute("MimicParryUntil")
+				if type(mimicParry) == "number" and now < mimicParry then
+					enemyModel:SetAttribute("MimicParryUntil", 0)
+					local counterDmg = math.max(24, math.floor((tonumber(enemyModel:GetAttribute("MimicDamage")) or 45) * 1.15))
+					feedbackRemote:FireClient(player, { Kind = "GuardBreak", Message = "¡PARRY DEL MÍMICO!" })
+					Remotes.Get("EnemyVFX"):FireAllClients({
+						Kind = "ParryFlash",
+						Position = enemyRoot.Position + Vector3.new(0, 1.5, 0),
+						Theme = "MiniBoss",
+					})
+					CombatService.ResolveIncomingEnemyHit(player, enemyModel, counterDmg, true)
+					local push = (root.Position - enemyRoot.Position) * Vector3.new(1, 0, 1)
+					local pDir = if push.Magnitude > 0.1 then push.Unit else -root.CFrame.LookVector
+					root.AssemblyLinearVelocity = pDir * 30 + Vector3.new(0, 10, 0)
+					continue
+				end
+
 				local eStatus = getEnemyStatus(enemyModel)
 
 				local critChance = effW.CritChance
@@ -1405,6 +1526,11 @@ function CombatService.PerformAttack(player: Player, rawComboStep: unknown)
 				-- Pasiva "Ceniza del Pacto" (-10% Def en enemigo durante 4s -> +10% daño recibido)
 				if now < eStatus.AshDebuffEnd then
 					dmgFloat *= 1.10
+				end
+
+				-- Modo Protección de la Anaconda de Iwia (-22% daño recibido mientras la protege)
+				if enemyModel:GetAttribute("IwiaGuardActive") == true then
+					dmgFloat *= 0.78
 				end
 				if wDef.AshDebuffDef and wDef.AshDebuffDef > 0 then
 					eStatus.AshDebuffEnd = now + 4.0
